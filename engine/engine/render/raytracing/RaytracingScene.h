@@ -11,6 +11,7 @@
 #include <core/async/Locks.h>
 #include <core/containers/HandleStorage.hpp>
 #include <core/containers/Vector.hpp>
+#include <core/math/AABB.h>
 #include <core/utils/Profiling.h>
 
 #include "SceneElement.h"
@@ -56,11 +57,19 @@ namespace Carrot {
     enum class BLASGeometryFormat: std::uint8_t {
         Default = 0, // Carrot::Vertex
         ClusterCompressed = 1, // Carrot::PackedVertex
+        AABB = 2, // Math::AABB, no actual geometry
+    };
+
+    enum class BlasGeometryType {
+        Triangles,
+        AABB,
     };
 
     class BLAS: public HandleBased<BLAS> {
     public:
         bool dynamicGeometry = false;
+
+        BLAS(Math::AABB aabbPrimitive, RaytracingScene* builder);
 
         BLAS(const std::vector<std::shared_ptr<Carrot::Mesh>>& meshes,
                    const std::vector<glm::mat4>& transforms,
@@ -93,8 +102,10 @@ namespace Carrot {
 
         virtual ~BLAS() noexcept;
 
+        BlasGeometryType getGeometryType() const;
+
     private:
-        void innerInit(std::span<const vk::DeviceAddress/*vk::TransformMatrixKHR*/> transformAddresses);
+        void innerInitMeshes(std::span<const vk::DeviceAddress/*vk::TransformMatrixKHR*/> transformAddresses);
 
         /// semaphore to wait for before building this BLAS
         vk::Semaphore getBoundSemaphore(std::size_t swapchainIndex) const;
@@ -112,6 +123,9 @@ namespace Carrot {
         RaytracingScene* builder = nullptr;
         BLASGeometryFormat geometryFormat = BLASGeometryFormat::Default;
         Render::PerFrame<vk::Semaphore> boundSemaphores;
+
+        Math::AABB aabbPrimitive;
+        BlasGeometryType geometryType;
 
         friend class RaytracingScene;
         friend class InstanceHandle;
@@ -229,10 +243,13 @@ namespace Carrot {
     /// Helpers to build Acceleration Structures for raytracing
     class RaytracingScene: public SwapchainAware {
     public:
-        explicit RaytracingScene(VulkanRenderer& renderer);
+        explicit RaytracingScene(VulkanRenderer& renderer, i32 blasBuildBucketCount = 16);
         virtual ~RaytracingScene();
 
         std::shared_ptr<InstanceHandle> addInstance(const BLASHandle& correspondingGeometry);
+
+        // Adds an AABB to the raytracing scene, its dimensions can get dynamically controlled via the instance transform
+        Carrot::BLASHandle addPrimitiveBottomLevel(Math::AABB primitiveBounds);
 
         Carrot::BLASHandle addBottomLevel(const std::vector<std::shared_ptr<Carrot::Mesh>>& meshes,
                                                    const std::vector<glm::mat4>& transforms,
@@ -247,10 +264,10 @@ namespace Carrot {
                                                    BLASGeometryFormat geometryFormat,
                                                    const Render::PrecomputedBLAS* pPrecomputedBLAS = nullptr);
 
-        void startFrame();
         void waitForCompletion(vk::CommandBuffer& cmds);
 
         AccelerationStructure* getTopLevelAS(const Carrot::Render::Context& renderContext);
+        const AccelerationStructure* getTopLevelAS(const Carrot::Render::Context& renderContext) const;
 
         void onFrame(const Carrot::Render::Context& renderContext);
 
@@ -290,12 +307,11 @@ namespace Carrot {
         BufferView getIdentityMatrixBufferView() const;
 
     private:
-        static constexpr std::size_t BLASBuildBucketCount = 16;
-
         VulkanRenderer& renderer;
         Async::SpinLock access;
         bool enabled = false;
         bool preallocatedBuildCommandBuffers = false;
+        i32 blasBuildBucketCount = 16;
 
     private: // reuse between builds
         Carrot::Render::PerFrame<vk::UniqueCommandBuffer> tlasBuildCommands{};
@@ -315,7 +331,6 @@ namespace Carrot {
         // BLAS build buckets will record commands on different threads, so we need a different pool & Tracy context per thread
         struct PerThreadCommandObjects {
             vk::UniqueCommandPool commandPool; //< where to allocate command buffers from for a given thread
-            Carrot::Profiling::TracyVulkanContext tracyCtx;
 
             PerThreadCommandObjects() = default;
             PerThreadCommandObjects(PerThreadCommandObjects&&) = default;
@@ -323,7 +338,7 @@ namespace Carrot {
             ~PerThreadCommandObjects();
         };
         Carrot::Render::PerFrame<std::unique_ptr<Carrot::Async::ParallelMap<std::thread::id, PerThreadCommandObjects>>> blasBuildCommandObjects;
-        Carrot::Render::PerFrame<std::array<Carrot::Profiling::TracyVulkanContext, BLASBuildBucketCount>> blasBuildTracyContextes;
+        Carrot::Render::PerFrame<Carrot::Vector<Carrot::Profiling::TracyVulkanContext>> blasBuildTracyContextes;
         Carrot::Render::PerFrame<std::array<BufferAllocation, 2>> prebuiltBLASStorages; // to avoid buffers being reused while GPU still reads from it (one staging, one device)
         Carrot::Render::PerFrame<vk::UniqueSemaphore> serializedCopySemaphore;
 
@@ -356,6 +371,8 @@ namespace Carrot {
 
         std::size_t lastFrameIndexForTLAS = 0;
         Carrot::BufferAllocation identityMatrixForBLASes;
+
+        u64 lastUpdateFrame = 0xFFFFFFFFFFFFFFFF;
 
     private:
         friend class BLAS;

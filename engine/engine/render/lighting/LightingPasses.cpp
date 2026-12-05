@@ -16,6 +16,7 @@
 #include "engine/Engine.h"
 
 namespace Carrot::Render {
+    static RuntimeOption useLightPartitioning{"Debug/Use light partitioning", true};
 
     enum class NeighborClampingType {
         eNone,
@@ -517,6 +518,7 @@ namespace Carrot::Render {
         };
         struct PushConstantRT: PushConstantNoRT {
             VkBool32 hasTLAS = false; // used only if RT is supported by GPU. Shader compilation will strip this member in shaders where it is unused!
+            VkBool32 hasLightTLAS = false; // used only if RT is supported by GPU. Shader compilation will strip this member in shaders where it is unused!
         };
 
         auto preparePushConstant = [framebufferSize](PushConstantNoRT& block, const Carrot::Render::Context& frame) {
@@ -641,8 +643,13 @@ namespace Carrot::Render {
                     pipeline->setStorageBuffer(frame, "stats", view);
                 }
 
+                const Render::Lighting& lighting = frame.pViewport->getScene()->world.getLighting();
                 PushConstantRT block;
+                block.hasLightTLAS = lighting.hasLightPartitioning(frame) && useLightPartitioning;
                 bindBaseGIUpdateInputs(block, true, data, pass.getGraph(), frame, *pipeline, cmds);
+
+                if (block.hasLightTLAS)
+                    pipeline->setAccelerationStructure(frame, "lightPartition", lighting.getLightPartitioning(frame));
                 pipeline->bind(RenderingPipelineCreateInfo{}, frame, cmds, vk::PipelineBindPoint::eCompute);
 
                 constexpr i32 cacheDownscaleFactor = 2;

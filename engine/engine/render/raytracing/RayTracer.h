@@ -22,8 +22,6 @@ namespace Carrot {
 
         explicit RayTracer(VulkanRenderer& renderer);
 
-        void onFrame(const Render::Context& renderContext);
-
         void onSwapchainImageCountChange(std::size_t newCount) override;
 
         void onSwapchainSizeChange(Window& window, int newWidth, int newHeight) override;

@@ -11,7 +11,7 @@ import modules.compute_fullscreen;
 import modules.hash;
 
 static const int CacheDownscaleFactor = 2;
-static const int MaxBounces = 4;
+static const int MaxBounces = 2;
 static const float SkyboxIntensity = 5;
 
 struct IO {
@@ -26,6 +26,7 @@ ParameterBlock<GBufferInputs> gBufferInputs;
 ParameterBlock<GBufferInputs> previousFrameGBufferInputs;
 ParameterBlock<Camera> cameras;
 ParameterBlock<Raytracing::Data> rtData;
+ParameterBlock<RaytracingAccelerationStructure> lightPartition;
 
 struct DecayPushConstant {
     uint maxCellIndex;
@@ -46,6 +47,7 @@ void decayCells(uint cellIndex: SV_DispatchThreadID, uniform DecayPushConstant p
     }
 }
 
+#define USE_LIGHT_PARTITION 1
 #define PROFILE 0
 
 #if PROFILE
@@ -176,13 +178,21 @@ void fillSurfaceCache(uint2 coords: SV_DispatchThreadID, uniform LightingPassUni
         uint64_t sampleEmissiveStart = clockARB();
 #endif
         float emissivePDF = 1;
-        float3 emissiveLighting = lightData.sampleEmissives(emissivePDF, rng, materialSystem, capability, pbr, startOfRay, startingNormal);
+        float3 emissiveLighting = 0;
+
+#if USE_LIGHT_PARTITION
+        if (push.hasLightTLAS) {
+            emissiveLighting = lightData.sampleEmissives2(emissivePDF, rng, materialSystem, capability, lightPartition, pbr, startOfRay, startingNormal);
+        }
+#else
+        emissiveLighting = lightData.sampleEmissives(emissivePDF, rng, materialSystem, capability, pbr, startOfRay, startingNormal);
+#endif
         directLighting += emissiveLighting / emissivePDF;
 #if PROFILE
         InterlockedAdd(stats[0].bounceTimes[bounceIndex].emissiveSampling, clockARB() - sampleEmissiveStart);
 #endif
 
-        directLighting += startingEmissive * 50;
+        directLighting += startingEmissive;
 
 #if PROFILE
         uint64_t memoizationStart = clockARB();

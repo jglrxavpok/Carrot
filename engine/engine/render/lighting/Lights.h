@@ -5,6 +5,7 @@
 #pragma once
 #include <core/UniquePtr.hpp>
 #include <core/containers/HandleStorage.hpp>
+#include <engine/render/raytracing/RaytracingScene.h>
 #include <engine/render/resources/BufferAllocation.h>
 
 #include "core/utils/WeakPool.hpp"
@@ -62,15 +63,20 @@ namespace Carrot::Render {
         u32 triangleCount = 0;
         glm::mat4 transform{1.0f};
         u32 materialIndex = 0;
+        Math::Sphere objectSpaceBoundingSphere;
     };
 
     struct EmissiveMesh: public GPUEmissiveMesh, public HandleBased<EmissiveMesh> {
         bool active = false;
+
+        std::shared_ptr<InstanceHandle> partitionElement;
     };
 
     struct Light: public GPULight, public HandleBased<Light> {
         static LightType fromString(std::string_view str);
         static const char* nameOf(const LightType& type);
+
+        std::shared_ptr<InstanceHandle> partitionElement;
     };
 
     static Render::LightFlags operator&(Render::LightFlags lhs, Render::LightFlags rhs) {
@@ -105,6 +111,9 @@ namespace Carrot::Render {
     public:
         static vk::UniqueDescriptorSetLayout makeDescriptorSetLayout();
         vk::DescriptorSet getDescriptorSet(const Render::Context& context) { return descriptorSets[context.frameIndex]; }
+
+        const Carrot::AccelerationStructure& getLightPartitioning(const Render::Context& context) const;
+        bool hasLightPartitioning(const Render::Context& context) const;
 
     public:
         void onSwapchainImageCountChange(size_t newCount) override;
@@ -176,5 +185,11 @@ namespace Carrot::Render {
 
         // Color of fog
         glm::vec3 fogColor { 0.0 };
+
+        // Inspired from https://horizon-lab.org/pubs/ppopp22.pdf "RTNN: Accelerating Neighbor Search Using Hardware Ray Tracing": use HWRT to quickly find lights close to a given position
+        RaytracingScene lightSpatialPartition;
+
+        // Cube of *radius* 1 (so 2x2x2m), that gets rescaled by the light range
+        BLASHandle aabbPrimitive;
     };
 }

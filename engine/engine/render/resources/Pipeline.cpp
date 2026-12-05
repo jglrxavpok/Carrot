@@ -499,6 +499,15 @@ void Carrot::Pipeline::setSampler(const Carrot::Render::Context& renderContext, 
     }
 }
 
+void Carrot::Pipeline::setAccelerationStructure(const Carrot::Render::Context& renderContext, const std::string& slotName, const Carrot::AccelerationStructure& as) {
+    auto iter = description.descriptorReflection.find(slotName);
+    if (iter != description.descriptorReflection.end()) {
+        const ShaderCompiler::BindingSlot& slot = iter->second;
+        verify(slot.type == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, Carrot::sprintf("Wrong function, expected VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, got %s", ShaderCompiler::DescriptorTypeNames.at(slot.type)));
+        renderContext.renderer.bindAccelerationStructure(*this, renderContext, as, slot.setID, slot.bindingID);
+    }
+}
+
 vk::Pipeline& Carrot::Pipeline::getOrCreatePipelineForRendering(const RenderingPipelineCreateInfo& createInfo) const {
     auto it = vkPipelines.find(createInfo);
     if(it == vkPipelines.end()) {

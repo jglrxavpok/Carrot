@@ -45,7 +45,7 @@ Carrot::AccelerationStructure::AccelerationStructure(Carrot::VulkanDriver& drive
     });*/
 }
 
-vk::AccelerationStructureKHR& Carrot::AccelerationStructure::getVulkanAS() {
+const vk::AccelerationStructureKHR& Carrot::AccelerationStructure::getVulkanAS() const {
     return *as;
 }
 

@@ -1006,10 +1006,14 @@ void Carrot::VulkanDriver::executeDeferredDestructionsNow() {
 void Carrot::VulkanDriver::newFrame(const Carrot::Render::Context& renderContext) {
     ZoneScoped;
     std::uint32_t swapchainIndex = engine->getSwapchainImageIndexRightNow();
-    for(const auto& [pool, buffer] : deferredCommandBufferDestructions[swapchainIndex]) {
-        device->freeCommandBuffers(pool, buffer);
+
+    {
+        Async::LockGuard g { deferredDestroysLock };
+        for(const auto& [pool, buffer] : deferredCommandBufferDestructions[swapchainIndex]) {
+            device->freeCommandBuffers(pool, buffer);
+        }
+        deferredCommandBufferDestructions[swapchainIndex].clear();
     }
-    deferredCommandBufferDestructions[swapchainIndex].clear();
 
     {
         ZoneScopedN("Deferred destruction of resources");
@@ -1916,11 +1920,13 @@ Carrot::CommandBufferToFree::~CommandBufferToFree() {
 }
 
 void Carrot::CommandBufferToFree::deferFree(VulkanDriver& driver) {
+    verify(!freed, "Double free");
     driver.deferCommandBufferDestruction(originPool, buffer);
     freed = true;
 }
 
 void Carrot::CommandBufferToFree::immediateFree(VulkanDriver& driver) {
+    verify(!freed, "Double free");
     driver.getLogicalDevice().freeCommandBuffers(originPool, buffer);
     freed = true;
 }

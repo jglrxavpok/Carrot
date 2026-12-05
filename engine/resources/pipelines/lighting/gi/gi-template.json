@@ -40,6 +40,11 @@
     {
       "type": "manual",
       "setID": 8,
+      "_comment": "Light partition"
+    },
+    {
+      "type": "manual",
+      "setID": 9,
       "_comment": "Stats"
     }
   ]

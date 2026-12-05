@@ -27,7 +27,7 @@ namespace Carrot {
 
         ~AccelerationStructure() override;
 
-        vk::AccelerationStructureKHR& getVulkanAS();
+        const vk::AccelerationStructureKHR& getVulkanAS() const;
         const vk::DeviceAddress& getDeviceAddress() const;
 
         BufferAllocation& getBuffer();

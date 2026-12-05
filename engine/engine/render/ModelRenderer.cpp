@@ -342,6 +342,7 @@ namespace Carrot::Render {
                 gpuVersion.vertices = fromModelVersion.vertices;
                 gpuVersion.materialIndex = fromModelVersion.materialIndex;
                 gpuVersion.triangleCount = fromModelVersion.triangleCount;
+                gpuVersion.objectSpaceBoundingSphere = fromModelVersion.objectSpaceBoundingSphere;
                 // transform is set to model transform later down
             }
 
@@ -603,6 +604,7 @@ namespace Carrot::Render {
 
                     if ((pMat->emissive && pMat->emissive->getSlot() != GetRenderer().getMaterialSystem().getBlackTexture()->getSlot())/* || !glm::all(glm::epsilonEqual(pMat->emissiveColor, glm::vec3(0.0f), 10e-6f))*/) {
                         GPUEmissiveMesh& emissiveMesh = emissiveMeshes.emplaceBack();
+                        emissiveMesh.objectSpaceBoundingSphere = meshAndTransform.boundingSphere;
                         emissiveMesh.transform = meshAndTransform.transform;
                         emissiveMesh.materialIndex = pMat->getSlot();
                         emissiveMesh.triangleCount = meshInfo.indexCount/3;

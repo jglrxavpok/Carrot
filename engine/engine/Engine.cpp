@@ -1118,7 +1118,6 @@ void Carrot::Engine::drawFrame(size_t currentFrame) {
                     game->onFrame(renderContext);
                 }
             }
-            getRayTracer().onFrame(renderContext); // update instance positions only once everything has been updated
             v.onFrame(renderContext); // update cameras only once all render systems are updated
             renderer.onFrame(renderContext);
         };

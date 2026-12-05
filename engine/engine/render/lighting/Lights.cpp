@@ -5,6 +5,7 @@
 #include "Lights.h"
 
 #include <utility>
+#include <engine/math/Transform.h>
 #include <engine/vulkan/VulkanDefines.h>
 
 #include "engine/Engine.h"
@@ -25,7 +26,7 @@ namespace Carrot::Render {
         point.quadraticAttenuation = 0.032f;
     }
 
-    Lighting::Lighting() {
+    Lighting::Lighting(): lightSpatialPartition(GetRenderer(), 1) {
         reallocateLightBuffers(DefaultLightBufferSize);
         reallocateEmissiveBuffers();
         std::array<vk::DescriptorPoolSize, BindingCount> poolSizes = {
@@ -57,6 +58,7 @@ namespace Carrot::Render {
                 .pPoolSizes = poolSizes.data(),
         });
 
+        aabbPrimitive = lightSpatialPartition.addPrimitiveBottomLevel(Math::AABB{glm::vec3(-1), glm::vec3(+1)});
         reallocateDescriptorSets();
     }
 
@@ -65,6 +67,9 @@ namespace Carrot::Render {
         if(lightHandles.getMaxIndex() >= lightBufferSize) {
             reallocateLightBuffers(Carrot::Math::nextPowerOf2(lightHandles.getMaxIndex()+1));
         }
+
+        //ptr->partitionElement = lightSpatialPartition.addInstance(aabbPrimitive);
+        //ptr->partitionElement->customIndex = ptr->getHandle().getIndex();
         return ptr;
     }
 
@@ -74,6 +79,9 @@ namespace Carrot::Render {
         if (emissiveMeshes.getMaxIndex() >= emissiveMeshesBuffer.view.getSize() / sizeof(GPUEmissiveMesh)) {
             requestReallocateEmissiveBuffers = true;
         }
+
+        ptr->partitionElement = lightSpatialPartition.addInstance(aabbPrimitive);
+        ptr->partitionElement->customIndex = 0x8000'0000 | ptr->getHandle().getIndex();
         return ptr;
     }
 
@@ -120,6 +128,14 @@ namespace Carrot::Render {
         cmds.bindDescriptorSets(bindPoint, pipelineLayout, index, {descriptorSets[renderContext.frameIndex]}, {});
     }
 
+    const Carrot::AccelerationStructure& Lighting::getLightPartitioning(const Render::Context& context) const {
+        return *lightSpatialPartition.getTopLevelAS(context);
+    }
+
+    bool Lighting::hasLightPartitioning(const Render::Context& context) const {
+        return lightSpatialPartition.getTopLevelAS(context) != nullptr;
+    }
+
     void Lighting::drawDebug() {
         if(DebugFogConfig) {
             bool open = true;
@@ -156,9 +172,51 @@ namespace Carrot::Render {
 
         std::uint32_t activeCount = 0;
         lightHandles.iterate([&](Light& light) {
-            if((light.flags & LightFlags::Enabled) != LightFlags::None) {
+            const bool isLightEnabled = (light.flags & LightFlags::Enabled) != LightFlags::None;
+            //light.partitionElement->enabled = isLightEnabled;
+            if(isLightEnabled) {
                 activeLightsData->indices[activeCount] = light.getHandle().getIndex();
                 activeCount++;
+
+                if (false) { // TODO
+                    Math::Transform transform;
+                    switch (light.type) {
+                        case LightType::Directional:
+                            transform.scale = glm::vec3(1'00'000); // I hope 1000km is enough for everyone
+                            break;
+
+                        case LightType::Spot: // TODO: spots could be more constrained
+                            transform.position = light.point.position;
+                            transform.scale = glm::vec3(1'000); // I hope 1km is enough for everyone
+                            break;
+
+                        case LightType::Point: {
+                            transform.position = light.point.position;
+
+                            // find distance for which the light intensity is < 0.01
+                            const float a = light.point.quadraticAttenuation;
+                            const float b = light.point.linearAttenuation;
+                            const float c = light.point.constantAttenuation - light.intensity / 0.01f;
+                            const float determinant = b * b - 4 * a * c;
+                            const float root1 = (-b - sqrt(determinant)) / (2*a);
+                            const float root2 = (-b + sqrt(determinant)) / (2*a);
+                            float maxDist = 0.0f;
+                            if (root1 > 0) {
+                                if (root2 > 0) {
+                                    maxDist = std::min(root1, root2);
+                                } else {
+                                    maxDist = root1;
+                                }
+                            } else {
+                                maxDist = root2;
+                            }
+
+                            transform.scale = glm::vec3(maxDist);
+                        }
+                        break;
+                    }
+                    light.partitionElement->transform = transform.toTransformMatrix();
+                }
             }
         });
 
@@ -179,9 +237,31 @@ namespace Carrot::Render {
                 const u32 index = mesh.getHandle().getIndex();
                 emissiveMeshesBytes[index] = static_cast<GPUEmissiveMesh&>(mesh);
 
+                mesh.partitionElement->enabled = mesh.active;
+
                 if (mesh.active) {
                     activeEmissiveMeshes[activeEmissiveMeshesCount] = index;
                     activeEmissiveMeshesCount++;
+
+                    {
+                        Math::Transform transform;
+                        transform.fromMatrix(mesh.transform);
+
+                        Math::Sphere s = mesh.objectSpaceBoundingSphere;
+                        s.transform(mesh.transform);
+                        s.radius += 20.0f;
+
+                        transform.scale = glm::vec3(s.radius);
+                        transform.position = s.center;
+                        transform.rotation = glm::identity<glm::quat>();
+                        mesh.partitionElement->transform = transform.toTransformMatrix();
+
+                        // debug only
+                        if (false)
+                        {
+                            renderContext.renderer.renderWireframeSphere(renderContext, mesh.partitionElement->transform, 1.0f, glm::vec4(0,1,0,1));
+                        }
+                    }
                 }
             });
         }
@@ -245,6 +325,8 @@ namespace Carrot::Render {
             GetVulkanDevice().updateDescriptorSets(writes, {});
             descriptorNeedsUpdate[renderContext.frameIndex] = false;
         }
+
+        lightSpatialPartition.onFrame(renderContext);
     }
 
     void Lighting::reallocateDescriptorSets() {

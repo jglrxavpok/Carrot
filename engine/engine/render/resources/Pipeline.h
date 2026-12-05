@@ -18,6 +18,7 @@ namespace Carrot::Render {
 }
 
 namespace Carrot {
+    class AccelerationStructure;
     class BufferView;
 }
 
@@ -152,6 +153,7 @@ namespace Carrot {
         void setSampledImage(const Carrot::Render::Context& renderContext, const std::string& slotName, const Carrot::Render::Texture& texture, vk::ImageAspectFlags aspect = vk::ImageAspectFlagBits::eColor, vk::ImageViewType viewType = vk::ImageViewType::e2D, std::uint32_t arrayIndex = 0, vk::ImageLayout textureLayout = vk::ImageLayout::eShaderReadOnlyOptimal);
         void setSampledImage(const Carrot::Render::Context& renderContext, const std::string& slotName, const Carrot::Render::Texture& texture, vk::ImageLayout textureLayout);
         void setSampler(const Carrot::Render::Context& renderContext, const std::string& slotName, const vk::Sampler& sampler);
+        void setAccelerationStructure(const Carrot::Render::Context& renderContext, const std::string& slotName, const Carrot::AccelerationStructure& as);
 
     public:
         [[nodiscard]] const vk::PipelineLayout& getPipelineLayout() const;

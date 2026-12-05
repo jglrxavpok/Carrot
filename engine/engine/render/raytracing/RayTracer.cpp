@@ -31,15 +31,6 @@ Carrot::RayTracer::RayTracer(Carrot::VulkanRenderer& renderer): renderer(rendere
     rayTracingProperties = properties.get<vk::PhysicalDeviceRayTracingPipelinePropertiesKHR>();
 }
 
-void Carrot::RayTracer::onFrame(const Carrot::Render::Context& renderContext) {
-    if(!available)
-        return;
-    if(renderContext.pViewport != &renderer.getEngine().getMainViewport())
-        return;
-    ZoneScoped;
-    renderer.getRaytracingScene().startFrame();
-}
-
 std::vector<const char*> Carrot::RayTracer::getRequiredDeviceExtensions() {
     return {
         VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,

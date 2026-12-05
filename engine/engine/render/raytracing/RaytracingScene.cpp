@@ -22,12 +22,34 @@
 namespace Carrot {
     static constexpr glm::mat4 IdentityMatrix = glm::identity<glm::mat4>();
 
+    BLAS::BLAS(Math::AABB aabbPrimitive, RaytracingScene* builder): aabbPrimitive(std::move(aabbPrimitive)), builder(builder) {
+        geometryType = BlasGeometryType::AABB;
+
+        transformData = GetResourceAllocator().allocateDeviceBuffer(
+                    sizeof(Math::AABB),
+                    vk::BufferUsageFlagBits::eTransferDst | vk::BufferUsageFlagBits::eShaderDeviceAddress | vk::BufferUsageFlagBits::eAccelerationStructureBuildInputReadOnlyKHR);
+        transformData.view.stageUpload(std::span<const Math::AABB>{&this->aabbPrimitive, 1});
+
+        auto& geometry = geometries.emplace_back();
+        geometry.geometryType = vk::GeometryTypeKHR::eAabbs;
+        geometry.geometry = vk::AccelerationStructureGeometryAabbsDataKHR {
+            .data = transformData.view.getDeviceAddress()
+        };
+
+        buildRanges.emplace_back(vk::AccelerationStructureBuildRangeInfoKHR {
+            .primitiveCount = 1,
+            .primitiveOffset = 0,
+            .firstVertex = 0,
+            .transformOffset = 0,
+        });
+    }
+
     BLAS::BLAS(const std::vector<std::shared_ptr<Carrot::Mesh>>& meshes,
-                           const std::vector<glm::mat4>& transforms,
-                           const std::vector<std::uint32_t>& materialSlots,
-                           BLASGeometryFormat geometryFormat,
-                           const Render::PrecomputedBLAS* pPrecomputedBLAS,
-                           RaytracingScene* builder):
+               const std::vector<glm::mat4>& transforms,
+               const std::vector<std::uint32_t>& materialSlots,
+               BLASGeometryFormat geometryFormat,
+               const Render::PrecomputedBLAS* pPrecomputedBLAS,
+               RaytracingScene* builder):
     meshes(meshes), materialSlots(materialSlots), builder(builder), geometryFormat(geometryFormat), pPrecomputedBLAS(pPrecomputedBLAS) {
         bool allIdentity = true;
         for(const auto& transform : transforms) {
@@ -73,7 +95,7 @@ namespace Carrot {
             transformAddresses.fill(transformDataAddress);
         }
 
-        innerInit(transformAddresses);
+        innerInitMeshes(transformAddresses);
     }
 
     BLAS::BLAS(const std::vector<std::shared_ptr<Carrot::Mesh>>& meshes,
@@ -83,10 +105,10 @@ namespace Carrot {
                            const Render::PrecomputedBLAS* pPrecomputedBLAS,
                            RaytracingScene* builder):
     meshes(meshes), materialSlots(materialSlots), builder(builder), geometryFormat(geometryFormat), pPrecomputedBLAS(pPrecomputedBLAS) {
-        innerInit(transforms);
+        innerInitMeshes(transforms);
     }
 
-    void BLAS::innerInit(std::span<const vk::DeviceAddress/*vk::TransformMatrixKHR*/> transformAddresses) {
+    void BLAS::innerInitMeshes(std::span<const vk::DeviceAddress/*vk::TransformMatrixKHR*/> transformAddresses) {
         geometries.reserve(meshes.size());
         buildRanges.reserve(meshes.size());
 
@@ -134,6 +156,10 @@ namespace Carrot {
         }
 
         //builder->dirtyBlases = true;
+    }
+
+    BlasGeometryType BLAS::getGeometryType() const {
+        return geometryType;
     }
 
     BLAS::~BLAS() noexcept {
@@ -197,7 +223,7 @@ namespace Carrot {
 
 Carrot::RaytracingScene::PerThreadCommandObjects::~PerThreadCommandObjects() {}
 
-Carrot::RaytracingScene::RaytracingScene(Carrot::VulkanRenderer& renderer): renderer(renderer) {
+Carrot::RaytracingScene::RaytracingScene(Carrot::VulkanRenderer& renderer, i32 blasBuildBucketCount): renderer(renderer), blasBuildBucketCount(blasBuildBucketCount) {
     enabled = GetCapabilities().supportsRaytracing;
     vk::PhysicalDeviceAccelerationStructurePropertiesKHR properties = renderer.getVulkanDriver().getPhysicalDevice().getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceAccelerationStructurePropertiesKHR>().get<vk::PhysicalDeviceAccelerationStructurePropertiesKHR>();
     scratchBufferAlignment = properties.minAccelerationStructureScratchOffsetAlignment;
@@ -230,7 +256,8 @@ void Carrot::RaytracingScene::createBuildCommandBuffers() {
     }
 
     for(std::size_t imageIndex = 0; imageIndex < MAX_FRAMES_IN_FLIGHT; imageIndex++) {
-        for(std::size_t i = 0; i < BLASBuildBucketCount; i++) {
+        blasBuildTracyContextes[imageIndex].resize(blasBuildBucketCount);
+        for(std::size_t i = 0; i < blasBuildBucketCount; i++) {
             blasBuildTracyContextes[imageIndex][i] = GetEngine().createTracyContext(Carrot::sprintf("BLAS bucket %d", i));
         }
     }
@@ -248,11 +275,19 @@ void Carrot::RaytracingScene::createDescriptors() {
     instancesBufferPerFrame.clear();
 }
 
+Carrot::BLASHandle Carrot::RaytracingScene::addPrimitiveBottomLevel(Math::AABB primitiveBounds) {
+    if(!enabled)
+        return {};
+
+    std::lock_guard g { blasStorageMutex };
+    return blasStorage.emplace(std::move(primitiveBounds), this);
+}
+
 Carrot::BLASHandle Carrot::RaytracingScene::addBottomLevel(const std::vector<std::shared_ptr<Carrot::Mesh>>& meshes,
-                                                                      const std::vector<vk::DeviceAddress>& transformAddresses,
-                                                                      const std::vector<std::uint32_t>& materials,
-                                                                      BLASGeometryFormat geometryFormat,
-                                                                      const Render::PrecomputedBLAS* pPrecomputedBLAS) {
+                                                           const std::vector<vk::DeviceAddress>& transformAddresses,
+                                                           const std::vector<std::uint32_t>& materials,
+                                                           BLASGeometryFormat geometryFormat,
+                                                           const Render::PrecomputedBLAS* pPrecomputedBLAS) {
     if(!enabled)
         return {};
 
@@ -314,9 +349,10 @@ void Carrot::RaytracingScene::createSemaphores() {
 void Carrot::RaytracingScene::onFrame(const Carrot::Render::Context& renderContext) {
     if(!enabled)
         return;
-    if(renderContext.pViewport != &GetEngine().getMainViewport()) {
+    if(renderContext.frameNumber == lastUpdateFrame) {
         return;
     }
+    lastUpdateFrame = renderContext.frameNumber;
     ScopedMarker("RaytracingScene::onFrame");
 
     if(!preallocatedBuildCommandBuffers) {
@@ -430,7 +466,6 @@ void Carrot::RaytracingScene::preallocateBlasBuildCommandBuffers(const std::thre
         perThreadCommandPools->getOrCompute(threadID, [&]() {
             PerThreadCommandObjects result;
             result.commandPool = renderer.getVulkanDriver().createComputeCommandPool();
-            result.tracyCtx = GetEngine().createTracyContext("BLAS build"); // TODO: pool
             return result;
         });
     }
@@ -442,7 +477,6 @@ vk::CommandBuffer Carrot::RaytracingScene::getBlasBuildCommandBuffer(const Carro
     PerThreadCommandObjects& objects = perThreadCommandPools->getOrCompute(currentThreadID, [&]() {
         PerThreadCommandObjects result;
         result.commandPool = renderer.getVulkanDriver().createComputeCommandPool();
-        result.tracyCtx = GetEngine().createTracyContext("BLAS build");
         return result;
     });
     auto result = renderer.getLogicalDevice().allocateCommandBuffers(vk::CommandBufferAllocateInfo {
@@ -496,23 +530,23 @@ void Carrot::RaytracingScene::buildBottomLevels(const Carrot::Render::Context& r
         bool firstBuild: 1 = false;
         bool compatiblePrecomputed: 1 = false;
     };
-    static_assert(BLASBuildBucketCount < (1<<6), "too many buckets for current PerBlas structure, because of 6bit bucket index. Change structure if need more buckets");
+    verify(blasBuildBucketCount < (1<<6), "too many buckets for current PerBlas structure, because of 6bit bucket index. Change structure if need more buckets");
 
     // TODO: reuse memory
-    Carrot::Vector<BLASBucket> buckets{BLASBuildBucketCount};
+    Carrot::Vector<BLASBucket> buckets{static_cast<std::size_t>(blasBuildBucketCount)};
 
     Carrot::Vector<PerBlas> perBlas;
     perBlas.resize(blasCount);
 
     for(std::size_t blasIndex = 0; blasIndex < blasCount; blasIndex++) {
-        perBlas[blasIndex].bucketIndex = (blasIndex / BLASBuildBucketCount) % BLASBuildBucketCount;
+        perBlas[blasIndex].bucketIndex = (blasIndex / blasBuildBucketCount) % blasBuildBucketCount;
     }
 
     vk::UniqueQueryPool& queryPool = queryPools[renderContext.frameIndex];
 
     std::atomic_bool hasNewGeometry{ false };
 
-    for (std::size_t bucketIndex = 0; bucketIndex < BLASBuildBucketCount; bucketIndex++) {
+    for (std::size_t bucketIndex = 0; bucketIndex < blasBuildBucketCount; bucketIndex++) {
         auto& bucket = buckets[bucketIndex];
         bucket.pTracyContext = &blasBuildTracyContextes[renderContext.frameIndex][bucketIndex];
         bucket.buildInfos.setGrowthFactor(2);
@@ -537,7 +571,7 @@ void Carrot::RaytracingScene::buildBottomLevels(const Carrot::Render::Context& r
             (vk::BuildAccelerationStructureFlagBitsKHR::ePreferFastTrace | vk::BuildAccelerationStructureFlagBitsKHR::eAllowCompaction);
     };
 
-    const std::size_t blasGranularity = static_cast<std::size_t>(ceil(static_cast<double>(blasCount) / BLASBuildBucketCount));
+    const std::size_t blasGranularity = static_cast<std::size_t>(ceil(static_cast<double>(blasCount) / blasBuildBucketCount));
     std::atomic<std::size_t> newGeometriesCount = 0;
     GetTaskScheduler().parallelFor(blasCount, [&](std::size_t index) {
         auto& blas = *toBuild[index];
@@ -566,13 +600,31 @@ void Carrot::RaytracingScene::buildBottomLevels(const Carrot::Render::Context& r
             std::size_t geometryIndexStart = geometryIndex.fetch_add(blas.geometries.size());
             blas.firstGeometryIndex = geometryIndexStart;
             for (std::size_t j = 0; j < blas.geometries.size(); ++j) {
-                allGeometries[j + geometryIndexStart] = (SceneDescription::Geometry {
-                        .vertexBufferAddress = blas.geometries[j].geometry.triangles.vertexData.deviceAddress,
-                        .indexBufferAddress = blas.geometries[j].geometry.triangles.indexData.deviceAddress,
-                        .transformAddress = blas.geometries[j].geometry.triangles.transformData.deviceAddress,
-                        .materialIndex = blas.materialSlots[j], // TODO: invalidate BLAS if material override is added
-                        .geometryFormat = blas.geometryFormat,
-                });
+                switch (blas.getGeometryType()) {
+                    case BlasGeometryType::AABB:
+                        allGeometries[j + geometryIndexStart] = (SceneDescription::Geometry {
+                                .vertexBufferAddress = 0,
+                                .indexBufferAddress = 0,
+                                .transformAddress = 0,
+                                .materialIndex = 0,
+                                .geometryFormat = blas.geometryFormat,
+                        });
+
+                        break;
+
+                    case BlasGeometryType::Triangles:
+                        allGeometries[j + geometryIndexStart] = (SceneDescription::Geometry {
+                                .vertexBufferAddress = blas.geometries[j].geometry.triangles.vertexData.deviceAddress,
+                                .indexBufferAddress = blas.geometries[j].geometry.triangles.indexData.deviceAddress,
+                                .transformAddress = blas.geometries[j].geometry.triangles.transformData.deviceAddress,
+                                .materialIndex = blas.materialSlots[j], // TODO: invalidate BLAS if material override is added
+                                .geometryFormat = blas.geometryFormat,
+                        });
+                        break;
+
+                    default:
+                        TODO;
+                }
             }
             hasNewGeometry.store(true);
 
@@ -664,7 +716,7 @@ void Carrot::RaytracingScene::buildBottomLevels(const Carrot::Render::Context& r
 
         blas.as = std::move(std::make_unique<AccelerationStructure>(renderer.getVulkanDriver(), createInfo, std::move(perBlas[index].asMemory)));
         info.dstAccelerationStructure = blas.as->getVulkanAS();
-    }, static_cast<std::size_t>(ceil(static_cast<double>(blasCount) / BLASBuildBucketCount)));
+    }, static_cast<std::size_t>(ceil(static_cast<double>(blasCount) / blasBuildBucketCount)));
 
     if(hasNewGeometry.load()) {
         geometriesBuffer = std::make_shared<BufferAllocation>(std::move(GetResourceAllocator().allocateDeviceBuffer(sizeof(SceneDescription::Geometry) * allGeometries.size(),
@@ -689,7 +741,7 @@ void Carrot::RaytracingScene::buildBottomLevels(const Carrot::Render::Context& r
     bool hasASToCompact = false;
     // TODO: only dependent on these tasks is rendering, right? + TLAS build
     // TODO: timeline semaphore might be necessary
-    GetTaskScheduler().parallelFor(BLASBuildBucketCount, [&](std::size_t bucketIndex) {
+    GetTaskScheduler().parallelFor(blasBuildBucketCount, [&](std::size_t bucketIndex) {
     //for(std::size_t index = 0; index < blasCount; index++) {
         ZoneScopedN("Process bucket");
         ZoneValue(bucketIndex);
@@ -697,8 +749,8 @@ void Carrot::RaytracingScene::buildBottomLevels(const Carrot::Render::Context& r
         {
             ZoneScopedN("Put BLASes in bucket");
 
-            for(std::size_t blasStartIndex = bucketIndex * BLASBuildBucketCount; blasStartIndex < blasCount; blasStartIndex += BLASBuildBucketCount*BLASBuildBucketCount) {
-                for(std::size_t blasIndex = blasStartIndex; blasIndex < blasStartIndex + BLASBuildBucketCount && blasIndex < blasCount; blasIndex++) {
+            for(std::size_t blasStartIndex = bucketIndex * blasBuildBucketCount; blasStartIndex < blasCount; blasStartIndex += blasBuildBucketCount*blasBuildBucketCount) {
+                for(std::size_t blasIndex = blasStartIndex; blasIndex < blasStartIndex + blasBuildBucketCount && blasIndex < blasCount; blasIndex++) {
                     if(perBlas[blasIndex].compatiblePrecomputed) {
                         ZoneScopedN("Prepare prebuilt");
 
@@ -1114,17 +1166,17 @@ void Carrot::RaytracingScene::buildTopLevelAS(const Carrot::Render::Context& ren
     prevPrimitiveCount = vkInstances.size();
 }
 
-void Carrot::RaytracingScene::startFrame() {
-    if(!enabled)
-        return;
-}
-
 void Carrot::RaytracingScene::waitForCompletion(vk::CommandBuffer& cmds) {
     if(!enabled)
         return;
 }
 
 Carrot::AccelerationStructure* Carrot::RaytracingScene::getTopLevelAS(const Carrot::Render::Context& renderContext) {
+    verify(GetCapabilities().supportsRaytracing, "Raytracing is not supported");
+    return tlasPerFrame[renderContext.frameIndex].get();
+}
+
+const Carrot::AccelerationStructure* Carrot::RaytracingScene::getTopLevelAS(const Carrot::Render::Context& renderContext) const {
     verify(GetCapabilities().supportsRaytracing, "Raytracing is not supported");
     return tlasPerFrame[renderContext.frameIndex].get();
 }
