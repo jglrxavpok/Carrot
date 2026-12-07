@@ -38,6 +38,7 @@ namespace Carrot {
                                               | vk::BufferUsageFlagBits::eTransferSrc
                                               | vk::BufferUsageFlagBits::eTransferDst
                                               | vk::BufferUsageFlagBits::eAccelerationStructureBuildInputReadOnlyKHR
+                                              | vk::BufferUsageFlagBits::eShaderBindingTableKHR
                                               ,
                                               vk::MemoryPropertyFlagBits::eDeviceLocal,
                                               std::set{driverQueueFamilies.graphicsFamily.value(), driverQueueFamilies.computeFamily.value(), driverQueueFamilies.transferFamily.value()});
@@ -268,6 +269,9 @@ namespace Carrot {
         if(usageFlags & (vk::BufferUsageFlagBits::eAccelerationStructureBuildInputReadOnlyKHR)) {
             // TODO: which value is valid?
             alignment = std::max(alignment, static_cast<vk::DeviceSize>(std::max(static_cast<vk::DeviceSize>(16), physicalLimits.minStorageBufferOffsetAlignment)));
+        }
+        if(usageFlags & (vk::BufferUsageFlagBits::eShaderBindingTableKHR)) {
+            alignment = std::max(alignment, static_cast<vk::DeviceSize>(GetVulkanDriver().getPhysicalDeviceRTProperties().shaderGroupBaseAlignment));
         }
         return alignment;
     }

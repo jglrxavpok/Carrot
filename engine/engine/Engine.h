@@ -179,8 +179,6 @@ namespace Carrot {
 
         bool isGrabbingCursor() const { return grabbingCursor; };
 
-        RayTracer& getRayTracer() { return renderer.getRayTracer(); };
-
         ResourceAllocator& getResourceAllocator() { return *resourceAllocator; };
 
         VulkanDriver& getVulkanDriver() { return vkDriver; };

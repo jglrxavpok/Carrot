@@ -71,9 +71,9 @@ struct Stats {
 RWStructuredBuffer<Stats> stats;
 #endif
 
-[shader("compute")]
-[numthreads(8, 4, 1)]
-void fillSurfaceCache(uint2 coords: SV_DispatchThreadID, uniform LightingPassUniforms push) {
+[shader("raygeneration")]
+void fillSurfaceCache(uniform LightingPassUniforms push) {
+    uint2 coords = DispatchRaysIndex().xy;
 #if PROFILE
     uint64_t headerStart = clockARB();
     defer InterlockedAdd(stats[0].totalTime, clockARB() - headerStart);

@@ -8,11 +8,9 @@
 
 // TODO: Delete this class and move methods to renderer
 namespace Carrot {
-    class RayTracer;
-
     class GBuffer: public SwapchainAware {
     public:
-        explicit GBuffer(Carrot::VulkanRenderer& renderer, Carrot::RayTracer& raytracer);
+        explicit GBuffer(Carrot::VulkanRenderer& renderer);
 
         void onSwapchainImageCountChange(size_t newCount) override;
 
@@ -23,6 +21,5 @@ namespace Carrot {
 
     private:
         VulkanRenderer& renderer;
-        RayTracer& raytracer;
     };
 }

@@ -1,6 +1,7 @@
 {
   "_import": "gi-template.json",
-  "computeShader": {
+  "type": "raytracing",
+  "raygenerationShader": {
     "file": "resources/shaders/lighting/gi/update-cells.slang",
     "entry_point": "fillSurfaceCache"
   }

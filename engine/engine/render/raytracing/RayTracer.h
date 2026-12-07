@@ -15,21 +15,9 @@ namespace Carrot {
     // TODO: merge into RaytracingScene or renderer
     /// Class responsible for creating acceleration structures & scene information buffers and updating them
     /// Modeled on NVIDIA's tutorial: https://nvpro-samples.github.io/vk_raytracing_tutorial_KHR/
-    class RayTracer: public SwapchainAware {
+    class RayTracer {
     public:
         /// Extensions required for raytracing
         static std::vector<const char*> getRequiredDeviceExtensions();
-
-        explicit RayTracer(VulkanRenderer& renderer);
-
-        void onSwapchainImageCountChange(std::size_t newCount) override;
-
-        void onSwapchainSizeChange(Window& window, int newWidth, int newHeight) override;
-
-    private:
-        VulkanRenderer& renderer;
-        bool available = false;
-
-        vk::PhysicalDeviceRayTracingPipelinePropertiesKHR rayTracingProperties;
     };
 }

@@ -223,6 +223,7 @@ namespace Carrot {
 
     public:
         const vk::PhysicalDeviceFeatures& getPhysicalDeviceFeatures() const;
+        const vk::PhysicalDeviceRayTracingPipelinePropertiesKHR& getPhysicalDeviceRTProperties() const;
         const vk::PhysicalDeviceLimits& getPhysicalDeviceLimits() const;
 
     public:
@@ -301,6 +302,7 @@ namespace Carrot {
 
         vk::PhysicalDeviceLimits physicalDeviceLimits{};
         vk::PhysicalDeviceFeatures physicalDeviceFeatures{};
+        vk::PhysicalDeviceRayTracingPipelinePropertiesKHR rayTracingProperties{};
         vk::Format depthFormat = vk::Format::eUndefined;
         vk::Format hdrFormat = vk::Format::eUndefined;
 

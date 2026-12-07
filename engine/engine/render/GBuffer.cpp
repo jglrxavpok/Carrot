@@ -13,7 +13,7 @@
 #include <engine/render/VulkanRenderer.h>
 #include <engine/vulkan/VulkanDriver.h>
 
-Carrot::GBuffer::GBuffer(Carrot::VulkanRenderer& renderer, Carrot::RayTracer& raytracer): renderer(renderer), raytracer(raytracer) {
+Carrot::GBuffer::GBuffer(Carrot::VulkanRenderer& renderer): renderer(renderer) {
 
 }
 

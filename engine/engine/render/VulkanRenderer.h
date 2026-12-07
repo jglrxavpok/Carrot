@@ -30,7 +30,6 @@
 #include <core/async/ParallelMap.hpp>
 
 #include <engine/render/raytracing/RaytracingScene.h>
-#include <engine/render/raytracing/RayTracer.h>
 #include <engine/render/ClusterManager.h>
 #include <engine/render/GBuffer.h>
 #include <engine/render/VisibilityBuffer.h>
@@ -103,7 +102,6 @@ namespace Carrot {
     class GBuffer;
     class RaytracingScene;
     class AccelerationStructure;
-    class RayTracer;
     class Mesh;
     class Engine;
     class BufferView;
@@ -162,7 +160,6 @@ namespace Carrot {
         VulkanDriver& getVulkanDriver() { return driver; };
 
         RaytracingScene& getRaytracingScene() { return *raytracingScene; };
-        RayTracer& getRayTracer() { return *raytracer; };
 
         GBuffer& getGBuffer() { return *gBuffer; };
         Render::VisibilityBuffer& getVisibilityBuffer() { return *visibilityBuffer; };
@@ -398,7 +395,6 @@ namespace Carrot {
 
         vk::UniqueDescriptorPool imguiDescriptorPool{};
 
-        std::unique_ptr<RayTracer> raytracer = nullptr;
         std::unique_ptr<GBuffer> gBuffer = nullptr;
         std::unique_ptr<Render::VisibilityBuffer> visibilityBuffer = nullptr;
         std::unique_ptr<Render::ClusterManager> clusterManager = nullptr;
@@ -471,8 +467,7 @@ namespace Carrot {
         /// Create the pipeline responsible for lighting via the gbuffer
         void createGBuffer();
 
-        /// Create the object responsible of raytracing operations and subpasses
-        void createRayTracer();
+        void createRayTracingScene();
 
         void initImGui();
 

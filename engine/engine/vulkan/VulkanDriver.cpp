@@ -383,10 +383,11 @@ void Carrot::VulkanDriver::pickPhysicalDevice() {
     }
 
     physicalDeviceFeatures = physicalDevice.getFeatures();
-    auto properties = physicalDevice.getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceVulkan12Properties>();
+    auto properties = physicalDevice.getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceVulkan12Properties, vk::PhysicalDeviceRayTracingPipelinePropertiesKHR>();
     const std::string deviceName = properties.get<vk::PhysicalDeviceProperties2>().properties.deviceName;
     const std::string driverName = properties.get<vk::PhysicalDeviceVulkan12Properties>().driverName;
     const std::string driverInfo = properties.get<vk::PhysicalDeviceVulkan12Properties>().driverInfo;
+    rayTracingProperties = properties.get<vk::PhysicalDeviceRayTracingPipelinePropertiesKHR>();
 
     Carrot::Log::info("Selected %s / %s (%s) as the GPU", deviceName.c_str(), driverName.c_str(), driverInfo.c_str());
 }
@@ -1059,6 +1060,10 @@ void Carrot::VulkanDriver::newFrame(const Carrot::Render::Context& renderContext
 
 const vk::PhysicalDeviceFeatures& Carrot::VulkanDriver::getPhysicalDeviceFeatures() const {
     return physicalDeviceFeatures;
+}
+
+const vk::PhysicalDeviceRayTracingPipelinePropertiesKHR& Carrot::VulkanDriver::getPhysicalDeviceRTProperties() const {
+    return rayTracingProperties;
 }
 
 const vk::PhysicalDeviceLimits& Carrot::VulkanDriver::getPhysicalDeviceLimits() const {

@@ -135,6 +135,7 @@ int main(int argc, char** argv) {
     valid &= handleShaderRef("computeShader", ShaderCompiler::Stage::Compute);
     valid &= handleShaderRef("meshShader", ShaderCompiler::Stage::Mesh);
     valid &= handleShaderRef("taskShader", ShaderCompiler::Stage::Task);
+    valid &= handleShaderRef("raygenerationShader", ShaderCompiler::Stage::RayGen);
     if(!valid) {
         return -4;
     }

@@ -109,7 +109,7 @@ Carrot::VulkanRenderer::VulkanRenderer(VulkanDriver& driver, Configuration confi
     createViewportSetResources();
     createPerDrawSetResources();
     createDebugSetResources();
-    createRayTracer();
+    createRayTracingScene();
     createGBuffer();
     createDefaultResources();
 
@@ -206,13 +206,12 @@ void Carrot::VulkanRenderer::recreateDescriptorPools(size_t frameCount) {
 }
 
 void Carrot::VulkanRenderer::createGBuffer() {
-    gBuffer = std::make_unique<GBuffer>(*this, *raytracer);
+    gBuffer = std::make_unique<GBuffer>(*this);
     visibilityBuffer = std::make_unique<Render::VisibilityBuffer>(*this);
     clusterManager = std::make_unique<Render::ClusterManager>(*this);
 }
 
-void Carrot::VulkanRenderer::createRayTracer() {
-    raytracer = std::make_unique<RayTracer>(*this);
+void Carrot::VulkanRenderer::createRayTracingScene() {
     raytracingScene = std::make_unique<RaytracingScene>(*this);
 }
 
@@ -243,7 +242,6 @@ void Carrot::VulkanRenderer::onSwapchainImageCountChange(std::size_t newCount) {
     newCount = MAX_FRAMES_IN_FLIGHT; // TODO: don't use onSwapchainImageCountChange
     imGuiBackend.onSwapchainImageCountChange(newCount);
     boundTextures.clear();
-    raytracer->onSwapchainImageCountChange(newCount);
     gBuffer->onSwapchainImageCountChange(newCount);
     materialSystem.onSwapchainImageCountChange(newCount);
 
@@ -269,7 +267,6 @@ void Carrot::VulkanRenderer::onSwapchainImageCountChange(std::size_t newCount) {
 
 void Carrot::VulkanRenderer::onSwapchainSizeChange(Window& window, int newWidth, int newHeight) {
     boundTextures.clear();
-    raytracer->onSwapchainSizeChange(window, newWidth, newHeight);
     gBuffer->onSwapchainSizeChange(window, newWidth, newHeight);
     materialSystem.onSwapchainSizeChange(window, newWidth, newHeight);
     if(raytracingScene) {

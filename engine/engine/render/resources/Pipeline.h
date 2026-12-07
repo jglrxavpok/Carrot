@@ -13,6 +13,8 @@
 #include <engine/vulkan/DebugNameable.h>
 #include <engine/vulkan/SwapchainAware.h>
 
+#include "BufferAllocation.h"
+
 namespace Carrot::Render {
     class Texture;
 }
@@ -55,6 +57,7 @@ namespace Carrot {
         Particles,
         Denoising,
         Compute,
+        Raytracing,
         Unknown
     };
 
@@ -100,6 +103,7 @@ namespace Carrot {
         vk::PolygonMode polygonMode = vk::PolygonMode::eFill;
 
 
+        Render::ShaderSource raygenerationShader;
         Render::ShaderSource computeShader;
         Render::ShaderSource taskShader;
         Render::ShaderSource meshShader;
@@ -162,6 +166,9 @@ namespace Carrot {
 
         VertexFormat getVertexFormat() const;
 
+        vk::StridedDeviceAddressRegionKHR getRTShaderHandleRegion(const RenderingPipelineCreateInfo& createInfo) const;
+        std::span<const u8> getRTShaderHandleBytes(const RenderingPipelineCreateInfo& createInfo) const;
+
     public:
         bool checkForReloadableShaders();
 
@@ -196,6 +203,7 @@ namespace Carrot {
         void reloadShaders(bool needDeviceWait);
 
         void createGraphicsTemplate();
+        void createRaytracingTemplate();
         void createComputeTemplate();
 
     private:
@@ -245,6 +253,12 @@ namespace Carrot {
             vk::ComputePipelineCreateInfo pipelineInfo;
         } computePipelineTemplate;
 
+        struct {
+            std::vector<vk::PipelineShaderStageCreateInfo> shaderStageCreation;
+            Carrot::Vector<vk::RayTracingShaderGroupCreateInfoKHR> groupCreation;
+            vk::RayTracingPipelineCreateInfoKHR pipelineInfo;
+        } raytracingPipelineTemplate;
+
         std::string debugName;
         Carrot::VulkanDriver& driver;
         vk::UniquePipelineLayout layout{};
@@ -258,6 +272,8 @@ namespace Carrot {
 
         PipelineDescription description;
         mutable std::unordered_map<RenderingPipelineCreateInfo, vk::UniquePipeline> vkPipelines{}; // for dynamic rendering
+        mutable std::unordered_map<RenderingPipelineCreateInfo, Carrot::Vector<u8>> raytracingShaderGroupHandleBytes;
+        mutable std::unordered_map<RenderingPipelineCreateInfo, Carrot::BufferAllocation> raytracingShaderGroupHandleBuffers;
 
         mutable vk::PushConstantRange pushConstant{};
     };

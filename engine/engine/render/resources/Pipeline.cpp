@@ -22,6 +22,8 @@
 #include <engine/render/VulkanRenderer.h>
 #include <engine/render/shaders/Specialization.h>
 
+#include "ResourceAllocator.h"
+
 static Carrot::Lookup PolygonModes = std::array {
         Carrot::LookupEntry<vk::PolygonMode>(vk::PolygonMode::eFill, "fill"),
         Carrot::LookupEntry<vk::PolygonMode>(vk::PolygonMode::eLine, "wireframe"),
@@ -48,6 +50,8 @@ Carrot::Pipeline::Pipeline(Carrot::VulkanDriver& driver, const PipelineDescripti
     // create swapchain-agnostic template parts, these will never be changed during the entire lifetime of the Pipeline object
     if(description.type == PipelineType::Compute) {
         createComputeTemplate();
+    } else if (description.type == PipelineType::Raytracing) {
+        createRaytracingTemplate();
     } else {
         createGraphicsTemplate();
     }
@@ -127,26 +131,7 @@ void Carrot::Pipeline::reloadShaders(bool needDeviceWait) {
 
     layout = GetVulkanDevice().createPipelineLayoutUnique(pipelineLayoutCreateInfo, driver.getAllocationCallbacks());
 
-    if(description.type != PipelineType::Compute) {
-        graphicsPipelineTemplate.shaderStageCreation = stages->createPipelineShaderStages(&commonPipelineTemplate.specialization);
-        graphicsPipelineTemplate.pipelineInfo = vk::GraphicsPipelineCreateInfo {
-                .stageCount = static_cast<std::uint32_t>(graphicsPipelineTemplate.shaderStageCreation.size()),
-                .pStages = graphicsPipelineTemplate.shaderStageCreation.data(),
-
-                .pVertexInputState = &graphicsPipelineTemplate.vertexInput,
-                .pInputAssemblyState = &graphicsPipelineTemplate.inputAssembly,
-                .pViewportState = &graphicsPipelineTemplate.viewportState,
-                .pRasterizationState = &graphicsPipelineTemplate.rasterizer,
-                .pMultisampleState = &graphicsPipelineTemplate.multisampling,
-                .pDepthStencilState = &graphicsPipelineTemplate.depthStencil,
-                .pColorBlendState = &graphicsPipelineTemplate.colorBlending,
-                .pDynamicState = &graphicsPipelineTemplate.dynamicStateInfo,
-
-                .layout = *layout,
-                .renderPass = {}, // will be filled in getOrCreatePipelineForRenderPass
-                .subpass = static_cast<std::uint32_t>(description.subpassIndex),
-        };
-    } else {
+    if(description.type == PipelineType::Compute) {
         auto shaderStages = stages->createPipelineShaderStages(&commonPipelineTemplate.specialization);
         verify(shaderStages.size() == 1, "Compute shaders can only have a single stage");
         computePipelineTemplate.shaderStageCreation = shaderStages[0];
@@ -154,9 +139,58 @@ void Carrot::Pipeline::reloadShaders(bool needDeviceWait) {
             .stage = computePipelineTemplate.shaderStageCreation,
             .layout = *layout
         };
+    } else if (description.type == PipelineType::Raytracing) {
+        raytracingPipelineTemplate.shaderStageCreation = stages->createPipelineShaderStages(&commonPipelineTemplate.specialization);
+        raytracingPipelineTemplate.pipelineInfo.stageCount = static_cast<u32>(raytracingPipelineTemplate.shaderStageCreation.size());
+        raytracingPipelineTemplate.pipelineInfo.pStages = raytracingPipelineTemplate.shaderStageCreation.data();
+        raytracingPipelineTemplate.pipelineInfo.layout = *layout;
+    } else {
+        graphicsPipelineTemplate.shaderStageCreation = stages->createPipelineShaderStages(&commonPipelineTemplate.specialization);
+        graphicsPipelineTemplate.pipelineInfo = vk::GraphicsPipelineCreateInfo {
+            .stageCount = static_cast<std::uint32_t>(graphicsPipelineTemplate.shaderStageCreation.size()),
+            .pStages = graphicsPipelineTemplate.shaderStageCreation.data(),
+
+            .pVertexInputState = &graphicsPipelineTemplate.vertexInput,
+            .pInputAssemblyState = &graphicsPipelineTemplate.inputAssembly,
+            .pViewportState = &graphicsPipelineTemplate.viewportState,
+            .pRasterizationState = &graphicsPipelineTemplate.rasterizer,
+            .pMultisampleState = &graphicsPipelineTemplate.multisampling,
+            .pDepthStencilState = &graphicsPipelineTemplate.depthStencil,
+            .pColorBlendState = &graphicsPipelineTemplate.colorBlending,
+            .pDynamicState = &graphicsPipelineTemplate.dynamicStateInfo,
+
+            .layout = *layout,
+            .renderPass = {}, // will be filled in getOrCreatePipelineForRenderPass
+            .subpass = static_cast<std::uint32_t>(description.subpassIndex),
+        };
     }
 
     recreateDescriptorPool(MAX_FRAMES_IN_FLIGHT);
+}
+
+void Carrot::Pipeline::createRaytracingTemplate() {
+    stages = std::make_unique<Carrot::ShaderStages>(
+        Vector<Render::ShaderSource>{
+            description.raygenerationShader
+        },
+        Vector<vk::ShaderStageFlagBits>{
+            vk::ShaderStageFlagBits::eRaygenKHR
+        },
+        Vector<std::string>{
+            "main"
+        }
+    );
+
+    raytracingPipelineTemplate.groupCreation.resize(1);
+    raytracingPipelineTemplate.groupCreation[0] = vk::RayTracingShaderGroupCreateInfoKHR {
+        .type = vk::RayTracingShaderGroupTypeKHR::eGeneral,
+        .generalShader = 0,
+        .closestHitShader = VK_SHADER_UNUSED_KHR,
+        .anyHitShader = VK_SHADER_UNUSED_KHR,
+        .intersectionShader = VK_SHADER_UNUSED_KHR,
+    };
+    raytracingPipelineTemplate.pipelineInfo.groupCount = static_cast<u32>(raytracingPipelineTemplate.groupCreation.size());
+    raytracingPipelineTemplate.pipelineInfo.pGroups = raytracingPipelineTemplate.groupCreation.data();
 }
 
 void Carrot::Pipeline::createGraphicsTemplate() {
@@ -508,12 +542,42 @@ void Carrot::Pipeline::setAccelerationStructure(const Carrot::Render::Context& r
     }
 }
 
+vk::StridedDeviceAddressRegionKHR Carrot::Pipeline::getRTShaderHandleRegion(const RenderingPipelineCreateInfo& createInfo) const {
+    const BufferAllocation& alloc = raytracingShaderGroupHandleBuffers.at(createInfo);
+    return vk::StridedDeviceAddressRegionKHR {
+        .deviceAddress = alloc.view.getDeviceAddress(),
+        .stride = driver.getPhysicalDeviceRTProperties().shaderGroupHandleSize,
+        .size = alloc.view.getSize(),
+    };
+}
+
+std::span<const u8> Carrot::Pipeline::getRTShaderHandleBytes(const RenderingPipelineCreateInfo& createInfo) const {
+    return raytracingShaderGroupHandleBytes[createInfo];
+}
+
 vk::Pipeline& Carrot::Pipeline::getOrCreatePipelineForRendering(const RenderingPipelineCreateInfo& createInfo) const {
     auto it = vkPipelines.find(createInfo);
     if(it == vkPipelines.end()) {
         if(description.type == PipelineType::Compute) {
             vk::ComputePipelineCreateInfo info = computePipelineTemplate.pipelineInfo;
             vkPipelines[createInfo] = std::move(driver.getLogicalDevice().createComputePipelineUnique(nullptr, info, nullptr).value);
+        } else if (description.type == PipelineType::Raytracing) {
+            vk::RayTracingPipelineCreateInfoKHR info = raytracingPipelineTemplate.pipelineInfo;
+            vk::UniquePipeline& pipeline = vkPipelines[createInfo];
+            Carrot::Vector<u8>& groupHandleBytes = raytracingShaderGroupHandleBytes[createInfo];
+            BufferAllocation& groupHandleVRAM = raytracingShaderGroupHandleBuffers[createInfo];
+            pipeline = std::move(driver.getLogicalDevice().createRayTracingPipelineKHRUnique({}, {}, info).value);
+
+            const vk::PhysicalDeviceRayTracingPipelinePropertiesKHR& rtProps = driver.getPhysicalDeviceRTProperties();
+            const std::size_t handleSize = rtProps.shaderGroupHandleSize;
+            groupHandleBytes.resize(raytracingPipelineTemplate.pipelineInfo.groupCount*handleSize);
+
+            vk::Result r = driver.getLogicalDevice().getRayTracingShaderGroupHandlesKHR(*pipeline, 0, raytracingPipelineTemplate.pipelineInfo.groupCount, groupHandleBytes.bytes_size(), groupHandleBytes.data());
+            verify(r == vk::Result::eSuccess, "Failed to init RT pipeline");
+
+            groupHandleVRAM = GetResourceAllocator().allocateDeviceBuffer(groupHandleBytes.bytes_size(), vk::BufferUsageFlagBits::eShaderBindingTableKHR);
+
+            groupHandleVRAM.view.uploadForFrameOnRenderThread(groupHandleBytes.data(), groupHandleBytes.bytes_size());
         } else {
             vk::GraphicsPipelineCreateInfo info = graphicsPipelineTemplate.pipelineInfo;
 
@@ -809,6 +873,8 @@ Carrot::PipelineType Carrot::Pipeline::getPipelineType(const std::string& name) 
         return PipelineType::Denoising;
     } else if(name == "compute") {
         return PipelineType::Compute;
+    } else if(name == "raytracing") {
+        return PipelineType::Raytracing;
     }
     return PipelineType::Unknown;
 }
@@ -862,6 +928,9 @@ Carrot::PipelineDescription::PipelineDescription(const Carrot::IO::Resource json
     }
     if(json.HasMember("meshShader")) {
         meshShader = json["meshShader"].GetString();
+    }
+    if(json.HasMember("raygenerationShader")) {
+        raygenerationShader = json["raygenerationShader"].GetString();
     }
     if(json.HasMember("vertexFormat")) {
         vertexFormat = Carrot::getVertexFormat(json["vertexFormat"].GetString());

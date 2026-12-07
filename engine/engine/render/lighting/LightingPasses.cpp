@@ -544,11 +544,10 @@ namespace Carrot::Render {
             preparePushConstant(block, frame);
 
             bool useRaytracingVersion = GetCapabilities().supportsRaytracing;
-            Carrot::AccelerationStructure* pTLAS = nullptr;
+            Carrot::AccelerationStructure* pTLAS = frame.renderer.getRaytracingScene().getTopLevelAS(frame);
+            block.hasTLAS = pTLAS != nullptr;
             if (pipeline.hasPushConstant()) {
                 if(useRaytracingVersion) {
-                    pTLAS = frame.renderer.getRaytracingScene().getTopLevelAS(frame);
-                    block.hasTLAS = pTLAS != nullptr;
                     renderer.pushConstantBlock<PushConstantRT>("entryPointParams", pipeline, frame, vk::ShaderStageFlagBits::eCompute, cmds, block);
                 } else {
                     renderer.pushConstantBlock<PushConstantNoRT>("entryPointParams", pipeline, frame, vk::ShaderStageFlagBits::eCompute, cmds, block);
@@ -643,23 +642,40 @@ namespace Carrot::Render {
                     pipeline->setStorageBuffer(frame, "stats", view);
                 }
 
+                const vk::PhysicalDeviceRayTracingPipelinePropertiesKHR& rtProperties = frame.renderer.getVulkanDriver().getPhysicalDeviceRTProperties();
+                const u32 handleSize = rtProperties.shaderGroupHandleSize;
+                const u32 totalSize = handleSize + sizeof(PushConstantRT);
+                Carrot::BufferView buff = frame.renderer.getSingleFrameHostBufferOnRenderThread(totalSize, frame.renderer.getVulkanDriver().getPhysicalDeviceRTProperties().shaderGroupBaseAlignment);
+                Carrot::Vector<u8> bytes;
+                bytes.resize(totalSize);
+
                 const Render::Lighting& lighting = frame.pViewport->getScene()->world.getLighting();
-                PushConstantRT block;
+                PushConstantRT& block = *reinterpret_cast<PushConstantRT*>(&bytes[handleSize]);
+                block = {};
                 block.hasLightTLAS = lighting.hasLightPartitioning(frame) && useLightPartitioning;
                 bindBaseGIUpdateInputs(block, true, data, pass.getGraph(), frame, *pipeline, cmds);
 
                 if (block.hasLightTLAS)
                     pipeline->setAccelerationStructure(frame, "lightPartition", lighting.getLightPartitioning(frame));
-                pipeline->bind(RenderingPipelineCreateInfo{}, frame, cmds, vk::PipelineBindPoint::eCompute);
+
+                RenderingPipelineCreateInfo renderingPipelineInfo{};
+                pipeline->bind(renderingPipelineInfo, frame, cmds, vk::PipelineBindPoint::eRayTracingKHR);
 
                 constexpr i32 cacheDownscaleFactor = 2;
                 const i64 resolutionX = (block.frameWidth + cacheDownscaleFactor - 1) / cacheDownscaleFactor;
                 const i64 resolutionY = (block.frameHeight + cacheDownscaleFactor - 1) / cacheDownscaleFactor;
 
-                // 8x4 recommended by AMD https://gpuopen.com/learn/rdna-performance-guide/
-                const i64 groupCountX = (resolutionX + 8 - 1) / 8;
-                const i64 groupCountY = (resolutionY + 4 - 1) / 4;
-                cmds.dispatch(groupCountX, groupCountY, 1);
+                // Assumes raygen shader is index 0
+                memcpy(bytes.data(), pipeline->getRTShaderHandleBytes(renderingPipelineInfo).data(), handleSize);
+                buff.directUpload(std::span<const u8>(bytes)); // host side buffer, can write to it directly
+
+                vk::StridedDeviceAddressRegionKHR raygenSbt{};
+                raygenSbt.deviceAddress = buff.getDeviceAddress();
+                raygenSbt.size = handleSize;
+                raygenSbt.stride = totalSize;
+
+                vk::StridedDeviceAddressRegionKHR emptySbt{}; // only raygen is used in this pipeline
+                cmds.traceRaysKHR(raygenSbt, emptySbt, emptySbt, emptySbt, resolutionX, resolutionY, 1);
             });
         auto accumulateSurfaceCache = graph.addPass<GIUpdateData>("accumulate-surface-cache",
             [&lightingPass, &decayGICells](GraphBuilder& graph, Pass<GIUpdateData>& pass, GIUpdateData& data) {
