@@ -15,7 +15,7 @@ namespace Raytracing {
         ClusterCompressed = 1, // Carrot::PackedVertex
     };
 
-    struct Geometry {
+    public struct Geometry {
         uint64_t vertexBufferAddress;
         uint64_t indexBufferAddress;
         uint64_t transformAddress;
@@ -85,16 +85,20 @@ namespace Raytracing {
         }
     }
 
-    struct Instance {
-        float4 instanceColor;
-        uint firstGeometryIndex;
+    public struct Instance {
+        public float4x4 transform;
+        public float4 instanceColor;
+        public uint firstGeometryIndex;
+        public uint customIndex;
+
+        uint pad[2];
     }
 
     public struct Data {
         public RaytracingAccelerationStructure tlas;
         public Texture2D noiseTexture;
-        StructuredBuffer<Geometry, ScalarDataLayout> geometries;
-        StructuredBuffer<Instance, ScalarDataLayout> instances;
+        public StructuredBuffer<Geometry, ScalarDataLayout> geometries;
+        public StructuredBuffer<Instance, ScalarDataLayout> instances;
     }
 
     public struct HardwareCapability: IRaytracingCapabilities {

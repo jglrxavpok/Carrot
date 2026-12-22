@@ -132,6 +132,10 @@ namespace Carrot::Render {
         return *lightSpatialPartition.getTopLevelAS(context);
     }
 
+    const Carrot::RaytracingScene& Lighting::getLightPartitioningRTScene() const {
+        return lightSpatialPartition;
+    }
+
     bool Lighting::hasLightPartitioning(const Render::Context& context) const {
         return lightSpatialPartition.getTopLevelAS(context) != nullptr;
     }
@@ -255,6 +259,7 @@ namespace Carrot::Render {
                         transform.position = s.center;
                         transform.rotation = glm::identity<glm::quat>();
                         mesh.partitionElement->transform = transform.toTransformMatrix();
+                        mesh.partitionElement->flags &= ~vk::GeometryInstanceFlagBitsKHR::eForceOpaque; // need any hit shaders
 
                         // debug only
                         if (false)

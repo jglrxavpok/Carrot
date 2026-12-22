@@ -280,12 +280,12 @@ namespace Carrot {
         /**
          * Buffer containing of vector of SceneDescription::Geometry
          */
-        Carrot::BufferView getGeometriesBuffer(const Render::Context& renderContext);
+        Carrot::BufferView getGeometriesBuffer(const Render::Context& renderContext) const;
 
         /**
          * Buffer containing of vector of SceneDescription::Instance
          */
-        Carrot::BufferView getInstancesBuffer(const Render::Context& renderContext);
+        Carrot::BufferView getInstancesBuffer(const Render::Context& renderContext) const;
 
         static vk::TransformMatrixKHR glmToRTTransformMatrix(const glm::mat4& mat);
 

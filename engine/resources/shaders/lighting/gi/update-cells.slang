@@ -26,7 +26,7 @@ ParameterBlock<GBufferInputs> gBufferInputs;
 ParameterBlock<GBufferInputs> previousFrameGBufferInputs;
 ParameterBlock<Camera> cameras;
 ParameterBlock<Raytracing::Data> rtData;
-ParameterBlock<RaytracingAccelerationStructure> lightPartition;
+ParameterBlock<LightPartitioning> lightPartition;
 
 struct DecayPushConstant {
     uint maxCellIndex;
@@ -70,6 +70,26 @@ struct Stats {
 
 RWStructuredBuffer<Stats> stats;
 #endif
+
+[shader("anyhit")]
+void anyhitLightPartition(inout LightPartitioningPayload payload, in uint instanceIndex) {
+    Lighting::lightPartitioningAnyhitShader(instanceIndex, materialSystem, lightPartition, payload);
+}
+
+[shader("intersection")]
+void intersectionLightPartition() {
+    ReportHit(0.0f, 0, InstanceIndex());
+}
+
+[shader("miss")]
+void missLightPartition(inout LightPartitioningPayload payload) {
+    // noop
+}
+
+[shader("closesthit")]
+void closestHitLightPartition(inout LightPartitioningPayload payload) {
+    // noop
+}
 
 [shader("raygeneration")]
 void fillSurfaceCache(uniform LightingPassUniforms push) {

@@ -5,6 +5,7 @@
 #include <engine/constants.h>
 #include "Pipeline.h"
 
+#include <ShaderCompiler.h>
 #include <core/data/ShaderMetadata.h>
 
 #include "engine/render/CameraBufferObject.h"
@@ -169,25 +170,77 @@ void Carrot::Pipeline::reloadShaders(bool needDeviceWait) {
 }
 
 void Carrot::Pipeline::createRaytracingTemplate() {
+    Vector<Render::ShaderSource> sources;
+    Vector<vk::ShaderStageFlagBits> stageTypes;
+    Vector<std::string> entryPoints;
+
+    u32 raygenShader = 0;
+    u32 intersectionShader = VK_SHADER_UNUSED_KHR;
+    u32 anyHitShader = VK_SHADER_UNUSED_KHR;
+    u32 closestHitShader = VK_SHADER_UNUSED_KHR;
+    u32 missShader = VK_SHADER_UNUSED_KHR;
+    sources.emplaceBack(description.raygenerationShader);
+    stageTypes.emplaceBack(vk::ShaderStageFlagBits::eRaygenKHR);
+    entryPoints.emplaceBack("main");
+
+    if (description.intersectionShader) {
+        intersectionShader = sources.size();
+        sources.emplaceBack(description.intersectionShader);
+        stageTypes.emplaceBack(vk::ShaderStageFlagBits::eIntersectionKHR);
+        entryPoints.emplaceBack("main");
+    }
+
+    if (description.anyHitShader) {
+        anyHitShader = sources.size();
+        sources.emplaceBack(description.anyHitShader);
+        stageTypes.emplaceBack(vk::ShaderStageFlagBits::eAnyHitKHR);
+        entryPoints.emplaceBack("main");
+    }
+
+    if (description.missShader) {
+        missShader = sources.size();
+        sources.emplaceBack(description.missShader);
+        stageTypes.emplaceBack(vk::ShaderStageFlagBits::eMissKHR);
+        entryPoints.emplaceBack("main");
+    }
+
+    if (description.closestHitShader) {
+        closestHitShader = sources.size();
+        sources.emplaceBack(description.closestHitShader);
+        stageTypes.emplaceBack(vk::ShaderStageFlagBits::eClosestHitKHR);
+        entryPoints.emplaceBack("main");
+    }
+
     stages = std::make_unique<Carrot::ShaderStages>(
-        Vector<Render::ShaderSource>{
-            description.raygenerationShader
-        },
-        Vector<vk::ShaderStageFlagBits>{
-            vk::ShaderStageFlagBits::eRaygenKHR
-        },
-        Vector<std::string>{
-            "main"
-        }
+        std::move(sources),
+        std::move(stageTypes),
+        std::move(entryPoints)
     );
 
-    raytracingPipelineTemplate.groupCreation.resize(1);
+    // TODO: support user provided hit groups
+    raytracingPipelineTemplate.groupCreation.resize(3);
     raytracingPipelineTemplate.groupCreation[0] = vk::RayTracingShaderGroupCreateInfoKHR {
         .type = vk::RayTracingShaderGroupTypeKHR::eGeneral,
-        .generalShader = 0,
+        .generalShader = raygenShader,
         .closestHitShader = VK_SHADER_UNUSED_KHR,
         .anyHitShader = VK_SHADER_UNUSED_KHR,
         .intersectionShader = VK_SHADER_UNUSED_KHR,
+    };
+
+    raytracingPipelineTemplate.groupCreation[1] = vk::RayTracingShaderGroupCreateInfoKHR {
+        .type = vk::RayTracingShaderGroupTypeKHR::eGeneral,
+        .generalShader = missShader,
+        .closestHitShader = VK_SHADER_UNUSED_KHR,
+        .anyHitShader = VK_SHADER_UNUSED_KHR,
+        .intersectionShader = VK_SHADER_UNUSED_KHR,
+    };
+
+    raytracingPipelineTemplate.groupCreation[2] = vk::RayTracingShaderGroupCreateInfoKHR {
+        .type = vk::RayTracingShaderGroupTypeKHR::eProceduralHitGroup,
+        .generalShader = VK_SHADER_UNUSED_KHR,
+        .closestHitShader = closestHitShader,
+        .anyHitShader = anyHitShader,
+        .intersectionShader = intersectionShader,
     };
     raytracingPipelineTemplate.pipelineInfo.groupCount = static_cast<u32>(raytracingPipelineTemplate.groupCreation.size());
     raytracingPipelineTemplate.pipelineInfo.pGroups = raytracingPipelineTemplate.groupCreation.data();
@@ -542,17 +595,9 @@ void Carrot::Pipeline::setAccelerationStructure(const Carrot::Render::Context& r
     }
 }
 
-vk::StridedDeviceAddressRegionKHR Carrot::Pipeline::getRTShaderHandleRegion(const RenderingPipelineCreateInfo& createInfo) const {
-    const BufferAllocation& alloc = raytracingShaderGroupHandleBuffers.at(createInfo);
-    return vk::StridedDeviceAddressRegionKHR {
-        .deviceAddress = alloc.view.getDeviceAddress(),
-        .stride = driver.getPhysicalDeviceRTProperties().shaderGroupHandleSize,
-        .size = alloc.view.getSize(),
-    };
-}
-
-std::span<const u8> Carrot::Pipeline::getRTShaderHandleBytes(const RenderingPipelineCreateInfo& createInfo) const {
-    return raytracingShaderGroupHandleBytes[createInfo];
+std::span<const u8> Carrot::Pipeline::getRTShaderHandleBytes(const RenderingPipelineCreateInfo& createInfo, u32 groupIndex) const {
+    const vk::PhysicalDeviceRayTracingPipelinePropertiesKHR& rtProps = driver.getPhysicalDeviceRTProperties();
+    return std::span<const u8>(raytracingShaderGroupHandleBytes[createInfo]).subspan(groupIndex * rtProps.shaderGroupHandleSize, rtProps.shaderGroupHandleSize);
 }
 
 vk::Pipeline& Carrot::Pipeline::getOrCreatePipelineForRendering(const RenderingPipelineCreateInfo& createInfo) const {
@@ -565,7 +610,6 @@ vk::Pipeline& Carrot::Pipeline::getOrCreatePipelineForRendering(const RenderingP
             vk::RayTracingPipelineCreateInfoKHR info = raytracingPipelineTemplate.pipelineInfo;
             vk::UniquePipeline& pipeline = vkPipelines[createInfo];
             Carrot::Vector<u8>& groupHandleBytes = raytracingShaderGroupHandleBytes[createInfo];
-            BufferAllocation& groupHandleVRAM = raytracingShaderGroupHandleBuffers[createInfo];
             pipeline = std::move(driver.getLogicalDevice().createRayTracingPipelineKHRUnique({}, {}, info).value);
 
             const vk::PhysicalDeviceRayTracingPipelinePropertiesKHR& rtProps = driver.getPhysicalDeviceRTProperties();
@@ -574,10 +618,6 @@ vk::Pipeline& Carrot::Pipeline::getOrCreatePipelineForRendering(const RenderingP
 
             vk::Result r = driver.getLogicalDevice().getRayTracingShaderGroupHandlesKHR(*pipeline, 0, raytracingPipelineTemplate.pipelineInfo.groupCount, groupHandleBytes.bytes_size(), groupHandleBytes.data());
             verify(r == vk::Result::eSuccess, "Failed to init RT pipeline");
-
-            groupHandleVRAM = GetResourceAllocator().allocateDeviceBuffer(groupHandleBytes.bytes_size(), vk::BufferUsageFlagBits::eShaderBindingTableKHR);
-
-            groupHandleVRAM.view.uploadForFrameOnRenderThread(groupHandleBytes.data(), groupHandleBytes.bytes_size());
         } else {
             vk::GraphicsPipelineCreateInfo info = graphicsPipelineTemplate.pipelineInfo;
 
@@ -931,6 +971,18 @@ Carrot::PipelineDescription::PipelineDescription(const Carrot::IO::Resource json
     }
     if(json.HasMember("raygenerationShader")) {
         raygenerationShader = json["raygenerationShader"].GetString();
+    }
+    if(json.HasMember("intersectionShader")) {
+        intersectionShader = json["intersectionShader"].GetString();
+    }
+    if(json.HasMember("anyhitShader")) {
+        anyHitShader = json["anyhitShader"].GetString();
+    }
+    if(json.HasMember("closestHitShader")) {
+        closestHitShader = json["closestHitShader"].GetString();
+    }
+    if(json.HasMember("missShader")) {
+        missShader = json["missShader"].GetString();
     }
     if(json.HasMember("vertexFormat")) {
         vertexFormat = Carrot::getVertexFormat(json["vertexFormat"].GetString());

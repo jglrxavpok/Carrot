@@ -21,6 +21,7 @@ namespace ShaderCompiler {
         RayMiss,
         RayAnyHit,
         RayClosestHit,
+        RayIntersection,
     };
 
     const char* convertToStr(ShaderCompiler::Stage stage);

@@ -4,5 +4,21 @@
   "raygenerationShader": {
     "file": "resources/shaders/lighting/gi/update-cells.slang",
     "entry_point": "fillSurfaceCache"
+  },
+  "anyhitShader": {
+    "file": "resources/shaders/lighting/gi/update-cells.slang",
+    "entry_point": "anyhitLightPartition"
+  },
+  "closestHitShader": {
+    "file": "resources/shaders/lighting/gi/update-cells.slang",
+    "entry_point": "closestHitLightPartition"
+  },
+  "intersectionShader": {
+    "file": "resources/shaders/lighting/gi/update-cells.slang",
+    "entry_point": "intersectionLightPartition"
+  },
+  "missShader": {
+    "file": "resources/shaders/lighting/gi/update-cells.slang",
+    "entry_point": "missLightPartition"
   }
 }

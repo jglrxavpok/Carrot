@@ -20,8 +20,11 @@ namespace Carrot {
         };
 
         struct Instance {
+            glm::mat4 transform{1.0f};
             glm::vec4 instanceColor{1,1,1,1};
             std::uint32_t firstGeometryIndex = (std::uint32_t)-1;
+            std::uint32_t customIndex = (std::uint32_t)-1;
+            u32 _pad[2];
         };
     }
 

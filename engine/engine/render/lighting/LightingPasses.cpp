@@ -644,19 +644,21 @@ namespace Carrot::Render {
 
                 const vk::PhysicalDeviceRayTracingPipelinePropertiesKHR& rtProperties = frame.renderer.getVulkanDriver().getPhysicalDeviceRTProperties();
                 const u32 handleSize = rtProperties.shaderGroupHandleSize;
-                const u32 totalSize = handleSize + sizeof(PushConstantRT);
-                Carrot::BufferView buff = frame.renderer.getSingleFrameHostBufferOnRenderThread(totalSize, frame.renderer.getVulkanDriver().getPhysicalDeviceRTProperties().shaderGroupBaseAlignment);
+                const u32 totalSize = handleSize*3 + sizeof(PushConstantRT);
+                Carrot::BufferView buff = frame.renderer.getSingleFrameHostBufferOnRenderThread(totalSize, std::max(rtProperties.shaderGroupHandleAlignment, rtProperties.shaderGroupBaseAlignment));
                 Carrot::Vector<u8> bytes;
                 bytes.resize(totalSize);
 
                 const Render::Lighting& lighting = frame.pViewport->getScene()->world.getLighting();
-                PushConstantRT& block = *reinterpret_cast<PushConstantRT*>(&bytes[handleSize]);
+                PushConstantRT& block = *reinterpret_cast<PushConstantRT*>(&bytes[handleSize*3]);
                 block = {};
                 block.hasLightTLAS = lighting.hasLightPartitioning(frame) && useLightPartitioning;
                 bindBaseGIUpdateInputs(block, true, data, pass.getGraph(), frame, *pipeline, cmds);
 
-                if (block.hasLightTLAS)
-                    pipeline->setAccelerationStructure(frame, "lightPartition", lighting.getLightPartitioning(frame));
+                if (block.hasLightTLAS) {
+                    pipeline->setAccelerationStructure(frame, "lightPartition.as", lighting.getLightPartitioning(frame));
+                    pipeline->setStorageBuffer(frame, "lightPartition.instances", lighting.getLightPartitioningRTScene().getInstancesBuffer(frame));
+                }
 
                 RenderingPipelineCreateInfo renderingPipelineInfo{};
                 pipeline->bind(renderingPipelineInfo, frame, cmds, vk::PipelineBindPoint::eRayTracingKHR);
@@ -665,17 +667,28 @@ namespace Carrot::Render {
                 const i64 resolutionX = (block.frameWidth + cacheDownscaleFactor - 1) / cacheDownscaleFactor;
                 const i64 resolutionY = (block.frameHeight + cacheDownscaleFactor - 1) / cacheDownscaleFactor;
 
-                // Assumes raygen shader is index 0
-                memcpy(bytes.data(), pipeline->getRTShaderHandleBytes(renderingPipelineInfo).data(), handleSize);
+                memcpy(bytes.data()+handleSize*2, pipeline->getRTShaderHandleBytes(renderingPipelineInfo,0).data(), handleSize);
+                memcpy(bytes.data()+handleSize, pipeline->getRTShaderHandleBytes(renderingPipelineInfo,1).data(), handleSize);
+                memcpy(bytes.data(), pipeline->getRTShaderHandleBytes(renderingPipelineInfo,2).data(), handleSize);
                 buff.directUpload(std::span<const u8>(bytes)); // host side buffer, can write to it directly
 
-                vk::StridedDeviceAddressRegionKHR raygenSbt{};
-                raygenSbt.deviceAddress = buff.getDeviceAddress();
-                raygenSbt.size = handleSize;
-                raygenSbt.stride = totalSize;
+                vk::StridedDeviceAddressRegionKHR rayGenSbt;
+                rayGenSbt.deviceAddress = buff.getDeviceAddress()+handleSize*2;
+                rayGenSbt.stride = handleSize + sizeof(PushConstantRT);
+                rayGenSbt.size = rayGenSbt.stride;
+
+                vk::StridedDeviceAddressRegionKHR missSbt;
+                missSbt.deviceAddress = buff.getDeviceAddress() + handleSize;
+                missSbt.size = handleSize;
+                missSbt.stride = handleSize;
+
+                vk::StridedDeviceAddressRegionKHR hitSbt;
+                hitSbt.deviceAddress = buff.getDeviceAddress();
+                hitSbt.size = handleSize;
+                hitSbt.stride = handleSize;
 
                 vk::StridedDeviceAddressRegionKHR emptySbt{}; // only raygen is used in this pipeline
-                cmds.traceRaysKHR(raygenSbt, emptySbt, emptySbt, emptySbt, resolutionX, resolutionY, 1);
+                cmds.traceRaysKHR(rayGenSbt, missSbt, hitSbt, emptySbt, resolutionX, resolutionY, 1);
             });
         auto accumulateSurfaceCache = graph.addPass<GIUpdateData>("accumulate-surface-cache",
             [&lightingPass, &decayGICells](GraphBuilder& graph, Pass<GIUpdateData>& pass, GIUpdateData& data) {

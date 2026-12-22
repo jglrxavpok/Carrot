@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <ShaderCompiler.h>
 #include <unordered_set>
 #include <core/data/ShaderMetadata.h>
 #include <engine/render/resources/UIDObject.h>
@@ -104,6 +105,10 @@ namespace Carrot {
 
 
         Render::ShaderSource raygenerationShader;
+        Render::ShaderSource intersectionShader;
+        Render::ShaderSource anyHitShader;
+        Render::ShaderSource closestHitShader;
+        Render::ShaderSource missShader;
         Render::ShaderSource computeShader;
         Render::ShaderSource taskShader;
         Render::ShaderSource meshShader;
@@ -166,8 +171,7 @@ namespace Carrot {
 
         VertexFormat getVertexFormat() const;
 
-        vk::StridedDeviceAddressRegionKHR getRTShaderHandleRegion(const RenderingPipelineCreateInfo& createInfo) const;
-        std::span<const u8> getRTShaderHandleBytes(const RenderingPipelineCreateInfo& createInfo) const;
+        std::span<const u8> getRTShaderHandleBytes(const RenderingPipelineCreateInfo& createInfo, u32 groupIndex) const;
 
     public:
         bool checkForReloadableShaders();
@@ -273,7 +277,6 @@ namespace Carrot {
         PipelineDescription description;
         mutable std::unordered_map<RenderingPipelineCreateInfo, vk::UniquePipeline> vkPipelines{}; // for dynamic rendering
         mutable std::unordered_map<RenderingPipelineCreateInfo, Carrot::Vector<u8>> raytracingShaderGroupHandleBytes;
-        mutable std::unordered_map<RenderingPipelineCreateInfo, Carrot::BufferAllocation> raytracingShaderGroupHandleBuffers;
 
         mutable vk::PushConstantRange pushConstant{};
     };

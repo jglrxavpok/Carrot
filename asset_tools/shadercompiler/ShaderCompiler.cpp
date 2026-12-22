@@ -50,6 +50,9 @@ namespace ShaderCompiler {
             case ShaderCompiler::Stage::RayClosestHit:
                 return "ClosestHit";
 
+            case ShaderCompiler::Stage::RayIntersection:
+                return "Intersection";
+
             default:
                 throw std::invalid_argument("Unknown stage");
         }

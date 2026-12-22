@@ -51,13 +51,17 @@ int main(int argc, const char** argv) {
         stage = ShaderCompiler::Stage::Fragment;
     } else if(stricmp(stageStr, "vertex") == 0) {
         stage = ShaderCompiler::Stage::Vertex;
-    } else if(stricmp(stageStr, "rgen") == 0) {
+    } else if(stricmp(stageStr, "raygen") == 0) {
         stage = ShaderCompiler::Stage::RayGen;
-    } else if(stricmp(stageStr, "rchit") == 0) {
+    } else if(stricmp(stageStr, "anyhit") == 0) {
+        stage = ShaderCompiler::Stage::RayAnyHit;
+    } else if(stricmp(stageStr, "intersection") == 0) {
+        stage = ShaderCompiler::Stage::RayIntersection;
+    } else if(stricmp(stageStr, "closesthit") == 0) {
         stage = ShaderCompiler::Stage::RayClosestHit;
     } else if(stricmp(stageStr, "compute") == 0) {
         stage = ShaderCompiler::Stage::Compute;
-    } else if(stricmp(stageStr, "rmiss") == 0) {
+    } else if(stricmp(stageStr, "miss") == 0) {
         stage = ShaderCompiler::Stage::RayMiss;
     } else if(stricmp(stageStr, "task") == 0) {
         stage = ShaderCompiler::Stage::Task;

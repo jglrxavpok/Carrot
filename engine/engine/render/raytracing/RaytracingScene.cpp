@@ -993,8 +993,10 @@ void Carrot::RaytracingScene::buildTopLevelAS(const Carrot::Render::Context& ren
                 vkInstances.push_back(instance->instance);
 
                 logicalInstances.emplace_back(SceneDescription::Instance {
+                    .transform = instance->transform,
                     .instanceColor = instance->instanceColor,
                     .firstGeometryIndex = instance->geometry->firstGeometryIndex,
+                    .customIndex = instance->customIndex,
                 });
             }
         });
@@ -1203,14 +1205,14 @@ void Carrot::RaytracingScene::onSwapchainSizeChange(Window& window, int newWidth
 
 }
 
-Carrot::BufferView Carrot::RaytracingScene::getGeometriesBuffer(const Render::Context& renderContext) {
+Carrot::BufferView Carrot::RaytracingScene::getGeometriesBuffer(const Render::Context& renderContext) const {
     if(!geometriesBuffer) {
         return Carrot::BufferView{};
     }
     return geometriesBufferPerFrame[renderContext.frameIndex]->view;
 }
 
-Carrot::BufferView Carrot::RaytracingScene::getInstancesBuffer(const Render::Context& renderContext) {
+Carrot::BufferView Carrot::RaytracingScene::getInstancesBuffer(const Render::Context& renderContext) const {
     return instancesBufferPerFrame[renderContext.frameIndex]->view;
 }
 

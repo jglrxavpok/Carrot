@@ -136,6 +136,12 @@ int main(int argc, char** argv) {
     valid &= handleShaderRef("meshShader", ShaderCompiler::Stage::Mesh);
     valid &= handleShaderRef("taskShader", ShaderCompiler::Stage::Task);
     valid &= handleShaderRef("raygenerationShader", ShaderCompiler::Stage::RayGen);
+    valid &= handleShaderRef("anyhitShader", ShaderCompiler::Stage::RayAnyHit);
+    valid &= handleShaderRef("missShader", ShaderCompiler::Stage::RayMiss);
+
+    // TODO: support more than one
+    valid &= handleShaderRef("intersectionShader", ShaderCompiler::Stage::RayIntersection);
+    valid &= handleShaderRef("closestHitShader", ShaderCompiler::Stage::RayClosestHit);
     if(!valid) {
         return -4;
     }

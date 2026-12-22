@@ -5,6 +5,7 @@ import raytracing_capabilities;
 import vertex_buffers;
 import rng;
 import materials;
+import raytracing;
 
 __include lighting.pbr;
 
@@ -195,6 +196,29 @@ public struct EmissiveMesh {
     float4 objectSpaceBoundingSphere;
 }
 
+public struct LightPartitioning {
+    RaytracingAccelerationStructure as;
+    StructuredBuffer<Raytracing::Instance> instances;
+}
+
+public struct LightPartitioningPayload {
+    public float3 worldPos; // start position of search
+
+    // TODO try again with Optional
+    public int reservoirLight = 20;
+    public bool hasReservoirLight = false;
+    public float reservoirCurrentSampleWeight = 0.0f;
+    public float reservoirWeightSum = 0.0f;
+
+    public bool reachedMiss = false;
+
+    RandomSampler rng;
+}
+
+public struct DebugLightPartitioning {
+    public RWStructuredBuffer<int> touched;
+}
+
 public struct Lighting {
     public GLSLShaderStorageBuffer<LightArray, ScalarDataLayout> lightArray;
 
@@ -324,48 +348,50 @@ public struct Lighting {
         return visibility * brdf * emissiveLight / (d * d);
     }
 
+    public static void lightPartitioningAnyhitShader(uint instanceIndex, in MaterialSystem materials, in LightPartitioning partitionData, inout LightPartitioningPayload payload) {
+        Raytracing::Instance rtInstance = partitionData.instances[instanceIndex];
+        const int emissiveMeshIndex = rtInstance.customIndex & 0x7FFFFFFF;
+        // TODO: take radius into account
+        // TODO: try with ObjectToWorld4x3
+        const float3 objectPos = (rtInstance.transform * float4(0,0,0,1)).xyz;
+        const float3 dPos = objectPos - WorldRayOrigin();
+        const float weight = 1.0f / dot(dPos, dPos);
+        payload.reservoirWeightSum += weight;
+        if (payload.rng.next(materials) < weight / payload.reservoirWeightSum) {
+            payload.reservoirLight = emissiveMeshIndex;
+            payload.hasReservoirLight = true;
+            payload.reservoirCurrentSampleWeight = weight;
+        }
+
+        IgnoreHit();
+    }
+
     /**
      * Samples emissive meshes present in scene to compute how much light 'worldPos' receives
      */
-    public float3 sampleEmissives2(out float pdf, inout RandomSampler rng, in MaterialSystem materials, in IRaytracingCapabilities config, in RaytracingAccelerationStructure lightPartition, PbrInputs pbr, float3 worldPos, float3 normal) {
+    public float3 sampleEmissives2(out float pdf, inout RandomSampler rng, in MaterialSystem materials, in IRaytracingCapabilities config, in LightPartitioning lightPartition, PbrInputs pbr, float3 worldPos, float3 normal) {
         const uint count = activeEmissiveMeshesCount[0];
         pdf = 1.0f;
         if (count == 0)
             return float3(0, 0, 0);
 
-        RayQuery<RAY_FLAG_SKIP_CLOSEST_HIT_SHADER | RAY_FLAG_SKIP_TRIANGLES> query;
         RayDesc ray;
         ray.Direction = float3(1,0,0);
         ray.Origin = worldPos;
         ray.TMin = 0.0f;
         ray.TMax = 10e-6f;
-        query.TraceRayInline(lightPartition, RAY_FLAG_NONE, 0xFFFFu, ray);
 
-        Optional<int> reservoirLight = none;
-        float reservoirCurrentSampleWeight = 0.0f;
-        float reservoirWeightSum = 0.0f;
+        LightPartitioningPayload payload = {};
+        payload.rng = rng;
+        TraceRay(lightPartition.as, RAY_FLAG_SKIP_CLOSEST_HIT_SHADER | RAY_FLAG_SKIP_TRIANGLES, 0xFF, 0, 0, 0, ray, payload);
+        rng = payload.rng;
 
-        while (query.Proceed()) {
-            if (query.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE) {
-                const int emissiveMeshIndex = query.CandidateRayInstanceCustomIndex() & 0x7FFFFFFF;
-                // TODO: take radius into account
-                const float3 objectPos = query.CandidateObjectToWorld4x3()[3];
-                const float3 dPos = objectPos - worldPos;
-                const float weight = 1.0f / dot(dPos, dPos);
-                reservoirWeightSum += weight;
-                if (rng.next(materials) < weight / reservoirWeightSum) {
-                    reservoirLight = emissiveMeshIndex;
-                    reservoirCurrentSampleWeight = weight;
-                }
-            }
-        }
-
-        if (!reservoirLight.hasValue)
+        if (!payload.hasReservoirLight)
             return float3(0, 0, 0);
 
         // pick a random mesh and triangle
-        const uint touchedIndex = reservoirLight.value; // min(uint(rng.next(materials) * touchedLights), touchedLights - 1);
-        const uint meshIndex = reservoirLight.value;//lightIndices[touchedIndex].value & 0x7FFFFFFF;
+        const uint touchedIndex = payload.reservoirLight; // min(uint(rng.next(materials) * touchedLights), touchedLights - 1);
+        const uint meshIndex = payload.reservoirLight;//lightIndices[touchedIndex].value & 0x7FFFFFFF;
         const EmissiveMesh mesh = emissiveMeshes[meshIndex];
         const uint triangleIndex = min(uint(rng.next(materials) * mesh.triangleCount), mesh.triangleCount - 1);
 
@@ -399,7 +425,7 @@ public struct Lighting {
         // compute PDF (importance sampling)
         const float triangleArea = length(cross((posA - posB).xyz, (posA - posC).xyz)) * 0.5f;
         // pdf = 1.0f / float(touchedLights);
-        pdf = reservoirCurrentSampleWeight / reservoirWeightSum;
+        pdf = payload.reservoirCurrentSampleWeight / payload.reservoirWeightSum;
         
         //pdf = reservoirCurrentSampleWeight / reservoirWeightSum;
         pdf *= 1.0f / float(mesh.triangleCount);

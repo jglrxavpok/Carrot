@@ -55,6 +55,7 @@ namespace Carrot {
                             | vk::BufferUsageFlagBits::eUniformBuffer
                             | vk::BufferUsageFlagBits::eIndirectBuffer
                             | vk::BufferUsageFlagBits::eTransferSrc
+                            | vk::BufferUsageFlagBits::eShaderBindingTableKHR
 
                             , vk::MemoryPropertyFlagBits::eHostCoherent | vk::MemoryPropertyFlagBits::eHostVisible) {
         buffers.resize(MAX_FRAMES_IN_FLIGHT);

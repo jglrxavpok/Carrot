@@ -35,6 +35,8 @@ namespace SlangCompiler {
                 return SlangStage::SLANG_STAGE_ANY_HIT;
             case ShaderCompiler::Stage::RayClosestHit:
                 return SlangStage::SLANG_STAGE_CLOSEST_HIT;
+            case ShaderCompiler::Stage::RayIntersection:
+                return SlangStage::SLANG_STAGE_INTERSECTION;
 
             default:
                 TODO; // missing case

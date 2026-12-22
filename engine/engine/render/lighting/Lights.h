@@ -113,6 +113,7 @@ namespace Carrot::Render {
         vk::DescriptorSet getDescriptorSet(const Render::Context& context) { return descriptorSets[context.frameIndex]; }
 
         const Carrot::AccelerationStructure& getLightPartitioning(const Render::Context& context) const;
+        const Carrot::RaytracingScene& getLightPartitioningRTScene() const; // TODO: probably should not expose this?
         bool hasLightPartitioning(const Render::Context& context) const;
 
     public:
